@@ -6,12 +6,14 @@ import tempfile
 import tkinter as tk
 from tkinter import ttk
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 from matplotlib.backend_bases import MouseEvent, MouseButton
 from numpy.testing import assert_allclose
 
 from modules import axis_titles_mod, config_mod, editor_mod, plot_mod, settings_mod
 from modules import read_mod, window_mod
+from modules.curve_scaling_dialog import CurveScalingDialog
 from modules.tally_data import Tally
 
 
@@ -100,6 +102,87 @@ class PlotGuiTests(unittest.TestCase):
                     if isinstance(widget, ttk.Combobox) and widget.cget('values')[0] == 'no ratio')
         self.assertIn(label, menu.cget('values'))
         menu.set(label)
+
+    def scaling_dialog(self):
+        self.button('Curve scaling…').invoke()
+        dialog = next(widget for widget in self.plot.winfo_children()
+                      if isinstance(widget, CurveScalingDialog))
+        dialog.withdraw()
+        return dialog
+
+    def test_curve_scaling_apply_reset_and_close_preserve_grab_and_data(self):
+        dialog = self.scaling_dialog()
+        dialog.draft['source'] = '2e0'
+        self.assertEqual(self.settings['curve_multipliers'], {})
+        self.assertTrue(dialog.apply())
+        self.assertEqual(self.settings['curve_multipliers'], {'source': 2, 'reference': 1})
+        self.assertIn('Source × 2', config_mod.ax.get_legend_handles_labels()[1])
+        dialog.reset(('source',))
+        self.assertEqual(dialog.draft['source'], '1')
+        dialog.close()
+        self.assertEqual(self.plot.grab_current(), self.plot)
+        self.assertEqual(self.settings['curve_multipliers']['source'], 2)
+        dialog = self.scaling_dialog()
+        self.assertEqual(float(dialog.draft['source']), 2)
+        dialog.draft['source'] = '0'
+        self.assertFalse(dialog.apply())
+        self.assertEqual(self.settings['curve_multipliers']['source'], 2)
+        self.errors.assert_called_once()
+        dialog.close()
+
+    def test_curve_scaling_manual_replot_ratio_reference_and_reload(self):
+        self.settings['curve_multipliers'] = {'unselected': 7}
+        self.choose_ratio('reference')
+        self.button('disable instant changes').invoke()
+        before = config_mod.ax.lines[0].get_ydata().copy()
+        dialog = self.scaling_dialog()
+        self.assertEqual(dialog.table.set('reference', 'role'), 'Reference')
+        dialog.draft.update(source='6', reference='3')
+        self.assertTrue(dialog.apply())
+        assert_allclose(config_mod.ax.lines[0].get_ydata(), before)
+        dialog.close()
+        self.button('Replot').invoke()
+        assert_allclose(config_mod.ax.lines[0].get_ydata(), [0, 2, 2, 2])
+        self.assertEqual(self.settings['curve_multipliers']['unselected'], 7)
+        self.settings['curve_multipliers'] = {}
+        self.button('Reload settings').invoke()
+        self.assertEqual(self.settings['curve_multipliers']['source'], 6)
+        self.assertEqual(self.settings['curve_multipliers']['reference'], 3)
+
+    def test_curve_factor_cell_edit_escape_and_window_close_discard_drafts(self):
+        dialog = self.scaling_dialog()
+        dialog.transient('')
+        dialog.overrideredirect(True)
+        dialog.geometry('760x360+20000+20000')
+        dialog.deiconify()
+        self.root.update()
+        bounds = dialog.table.bbox('source', 'factor')
+        self.assertTrue(bounds)
+        event = SimpleNamespace(x=bounds[0] + 5, y=bounds[1] + 5)
+        dialog.edit_factor(event)
+        dialog.editor.focus_force()
+        self.root.update()
+        dialog.editor.delete(0, tk.END)
+        dialog.editor.insert(0, '4e1')
+        dialog.editor.event_generate('<Return>')
+        self.root.update()
+        self.assertEqual(dialog.draft['source'], '4e1')
+        self.assertEqual(self.settings['curve_multipliers'], {})
+        dialog.edit_factor(event)
+        dialog.editor.focus_force()
+        self.root.update()
+        dialog.editor.delete(0, tk.END)
+        dialog.editor.insert(0, 'bad')
+        dialog.editor.event_generate('<Escape>')
+        self.root.update()
+        self.assertEqual(dialog.draft['source'], '4e1')
+        self.assertTrue(dialog.apply())
+        self.assertEqual(self.settings['curve_multipliers']['source'], 40)
+        dialog.reset(tuple(dialog.draft))
+        self.assertTrue(all(value == '1' for value in dialog.draft.values()))
+        dialog.tk.call(dialog.protocol('WM_DELETE_WINDOW'))
+        self.assertEqual(self.settings['curve_multipliers']['source'], 40)
+        self.assertEqual(self.plot.grab_current(), self.plot)
 
     def test_title_controls_preserve_ordinary_and_ratio_edits(self):
         self.choose_title('y', 'custom')
@@ -495,7 +578,8 @@ class PlotGuiTests(unittest.TestCase):
         toolbar.pan()
         try:
             toolbar.press_pan(MouseEvent('button_press_event', canvas, *start, button=MouseButton.LEFT))
-            toolbar.drag_pan(MouseEvent('motion_notify_event', canvas, *end, button=MouseButton.LEFT))
+            toolbar.drag_pan(MouseEvent('motion_notify_event', canvas, *end,
+                                        buttons={MouseButton.LEFT}))
             toolbar.release_pan(MouseEvent('button_release_event', canvas, *end, button=MouseButton.LEFT))
         finally:
             toolbar.pan()

@@ -5,6 +5,7 @@
 # libraries
 from modules import config_mod
 from modules.moving_average_mod import validate_window
+from modules.curve_scaling_mod import validate_curve_multipliers
 import pathlib
 import shutil
 import copy
@@ -47,6 +48,7 @@ TOML_TO_SETTINGS = {
     ("plot", "latex"): "latex",
     ("plot", "moving_average_mode"): "moving_average_mode",
     ("plot", "moving_average_window"): "moving_average_window",
+    ("plot", "curve_multipliers"): "curve_multipliers",
     # Axes
     ("axes", "x_scale"): "x_scale",
     ("axes", "y_scale"): "y_scale",
@@ -152,6 +154,7 @@ def default_plot_settings():
         "y_scale": "log",
         "x_scale": "log",
         "tally_multiplier": 1.0,
+        "curve_multipliers": {},
         "y_ratio_title": None,
         "line_style_by_file": True,
         "line_width": 1.5,
@@ -195,6 +198,8 @@ ENUM_SETTINGS = {
 def _coerce_setting(settings_key, value, toml_keys):
     """Convert legacy string values using the expected type for each setting."""
     label = ".".join(toml_keys)
+    if settings_key == 'curve_multipliers':
+        return validate_curve_multipliers(value)
     if settings_key == 'moving_average_window':
         return validate_window(value)
     if settings_key in OPTIONAL_SETTINGS and isinstance(value, str) and value.strip().lower() in ('none', ''):
@@ -277,7 +282,8 @@ def read_config(fname=CONFIG_FILE):
             if value is not _MISSING:
                 # Older generated configs used "None" for a few non-optional
                 # fields. Treat those entries as omitted and use the default.
-                if (settings_key not in OPTIONAL_SETTINGS and settings_key != 'moving_average_mode' and isinstance(value, str)
+                if (settings_key not in OPTIONAL_SETTINGS
+                        and settings_key not in ('moving_average_mode', 'curve_multipliers') and isinstance(value, str)
                         and value.strip().lower() in ('none', '')):
                     continue
                 loaded[settings_key] = _coerce_setting(settings_key, value, toml_keys)

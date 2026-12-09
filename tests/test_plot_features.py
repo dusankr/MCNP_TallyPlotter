@@ -155,6 +155,46 @@ class PlotRenderingTests(unittest.TestCase):
         self.assertEqual(list(overlay.get_ydata()), first_values)
         self.assertEqual(self.tally.__dict__, before)
 
+    def test_individual_factor_combines_with_global_and_scales_errors_and_average(self):
+        before = copy.deepcopy(self.tally.__dict__)
+        self.settings.update(tally_multiplier=2, curve_multipliers={'test': 3}, line_width=2.8,
+                             xs_switch=True, y2_scale='linear')
+        with patch.object(config_mod, 'xs_data', {'XS': [[1, 2], [3, 4]]}):
+            plot_core.plot_to_canvas(['test'])
+            curve = next(line for line in self.axis.lines if line.get_label() == 'Test × 6')
+            assert_allclose(curve.get_ydata(), [0, 12, 24, 48, 60])
+            average = next(line for line in self.axis.lines if 'moving average' in line.get_label())
+            assert_allclose(average.get_ydata(), [18, 28, 44, 54])
+            errors = self.axis.containers[0].lines[2][-1].get_segments()
+            assert_allclose(errors[0][:, 1], [10.8, 13.2])
+            self.assertEqual(config_mod.ax2.lines[0].get_linewidth(), 2.8)
+            assert_allclose(config_mod.ax2.lines[0].get_ydata(), [3, 4])
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / 'scaled.svg'
+                self.settings.update(save_fig=True, moving_average_mode='average', y_min=1, y_max=80)
+                with patch.object(figure_export_mod.filedialog, 'asksaveasfilename', return_value=str(path)):
+                    plot_core.plot_to_canvas(['test'])
+                self.assertIn('Test × 6 (moving average, 3 bins)', path.read_text(encoding='utf-8'))
+                assert_allclose(self.axis.get_ylim(), [1, 80])
+        self.assertEqual(self.tally.__dict__, before)
+
+    def test_ratio_factors_scale_inputs_and_preserve_average_gaps(self):
+        reference = copy.deepcopy(self.tally)
+        reference.flux = [0, 1, 0, 2, 2]
+        reference.legend_name = 'Reference'
+        config_mod.tallies['reference'] = reference
+        self.settings.update(ratio='reference', tally_multiplier=100,
+                             curve_multipliers={'test': 6, 'reference': 3})
+        plot_core.plot_to_canvas(['test', 'reference'])
+        curve = next(line for line in self.axis.lines
+                     if line.get_label() == '(Test × 6)/(Reference × 3)')
+        assert_allclose(curve.get_ydata(), [0, 4, 0, 8, 10])
+        average = next(line for line in self.axis.lines if 'moving average' in line.get_label())
+        values = average.get_ydata()
+        self.assertEqual(values[0], 4)
+        self.assertTrue(math.isnan(values[1]))
+        assert_allclose(values[2:], [9, 9])
+
     def test_average_uses_normalized_and_multiplied_values(self):
         self.tally.flux_normalized = [0, 1, 3, 7, 9]
         self.settings.update(data_var=True, tally_multiplier=2)

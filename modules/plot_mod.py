@@ -14,7 +14,8 @@
 # libraries
 import matplotlib.style
 from modules import (config_mod, editor_mod, plot_core, read_mod, settings_mod,
-                     axis_titles_mod, moving_average_mod, window_mod, toolbar_mod)
+                     axis_titles_mod, moving_average_mod, window_mod, toolbar_mod,
+                     curve_scaling_dialog)
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.figure import Figure
 import matplotlib
@@ -710,6 +711,33 @@ def plot_window(root, tally_to_plot, *, use_saved_config=True):
     tk.ttk.Button(multiplier_frame, text='Presets editor', command=lambda: editor_mod.open_lib(
         settings_mod.MULTIPLIERS_FILE, plot_win, tally_to_plot, on_save=reload_multiplier_presets)
     ).grid(column=0, row=row_f, sticky='ew', padx=2, pady=2)
+
+    def apply_curve_factors(factors):
+        previous = config_mod.plot_settings.get('curve_multipliers', {})
+        try:
+            if not plot_variables():
+                return False
+            config_mod.plot_settings['curve_multipliers'] = {**previous, **factors}
+            settings_mod.save_config()
+        except OSError as exc:
+            config_mod.plot_settings['curve_multipliers'] = previous
+            logging.getLogger(__name__).exception('Could not save curve factors')
+            tk.messagebox.showerror('Curve scaling save failed', str(exc),
+                                    parent=window_mod.dialog_parent(plot_win))
+            return False
+        if not replot_var.get():
+            plot_core.plot_to_canvas(tally_to_plot)
+        return True
+
+    def open_curve_scaling():
+        curve_scaling_dialog.CurveScalingDialog(
+            plot_win, {key: config_mod.tallies[key].legend_name for key in tally_to_plot},
+            config_mod.plot_settings.get('curve_multipliers', {}), ratio_sel.get(),
+            apply_curve_factors)
+
+    row_f += 1
+    tk.ttk.Button(multiplier_frame, text='Curve scaling…', command=open_curve_scaling).grid(
+        column=0, row=row_f, sticky='ew', padx=2, pady=2)
 
     # Line options frame -----------------------------------------------------------------------------------------------
     line_options_frame = tk.LabelFrame(plot_option_frame2, text='Line options')

@@ -35,6 +35,28 @@ class ConfigReloadTests(unittest.TestCase):
         self.assertIsInstance(config_mod.plot_settings["leg_size"], int)
         self.assertIs(config_mod.plot_settings["x_min"], None)
 
+    def test_curve_factors_round_trip_defaults_and_reset(self):
+        factors = {'source.1_4': 2.5, 'other_4_cell_10': 1e-6}
+        self.write_config({'plot': {'curve_multipliers': factors}})
+        self.assertTrue(settings_mod.read_config(self.config_path))
+        settings_mod.save_config(self.config_path)
+        self.assertTrue(settings_mod.read_config(self.config_path))
+        self.assertEqual(config_mod.plot_settings['curve_multipliers'], factors)
+        settings_mod.reset_plot_settings_to_defaults()
+        self.assertEqual(config_mod.plot_settings['curve_multipliers'], {})
+        self.write_config({})
+        self.assertTrue(settings_mod.read_config(self.config_path))
+        self.assertEqual(config_mod.plot_settings['curve_multipliers'], {})
+
+    def test_invalid_curve_factors_keep_last_valid_settings(self):
+        self.write_config({'plot': {'curve_multipliers': {'source_4': 3}}})
+        self.assertTrue(settings_mod.read_config(self.config_path))
+        for value in (0, -1, float('inf'), float('nan'), True, 'bad', [], 'None'):
+            with self.subTest(value=value):
+                self.write_config({'plot': {'curve_multipliers': {'source_4': value}}})
+                self.assertFalse(settings_mod.read_config(self.config_path))
+                self.assertEqual(config_mod.plot_settings['curve_multipliers'], {'source_4': 3})
+
     def test_reload_clears_explicit_none_and_resets_omitted_values(self):
         config_mod.plot_settings.clear()
         config_mod.plot_settings.update(settings_mod.default_plot_settings())

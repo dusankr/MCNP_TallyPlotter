@@ -145,6 +145,18 @@ The automatic-update, Replot, and Quit controls stay available below both tabs.
   opens `multipliers.toml`; saving refreshes the choices and active coefficient.
   Removing an active preset keeps its value as Custom. Ratio, legend-position,
   grid, and multiplier selectors use the same readonly combobox style as titles.
+- **Curve scaling…** in the Tally multiplier frame opens a table of the selected
+  tallies, including the ratio reference. Double-click a Factor cell to enter a
+  finite positive number (scientific notation is accepted). Reset selected or
+  Reset all sets draft factors to 1; Apply saves all changes, while Close discards
+  unapplied edits. With automatic updates disabled, press Replot to display them.
+  Ordinary plots use the global multiplier times the individual factor. Ratios
+  use `(factor A × tally A) / (factor B × tally B)` and ignore the global multiplier.
+  Scaling is applied before moving averages, and legends identify the applied
+  factors. Factors are stored by tally ID under `[plot.curve_multipliers]` in
+  `config.toml` and restored with **Use saved config**; otherwise they start at 1.
+  The numeric tally table, exports, and merges use the original tally data.
+- **Line width** applies to tally curves, moving averages, and cross-section curves.
 - **Curve display** offers **Original only** (the default), **Original + average**,
   and **Average only**. Both average modes label curves with their window size;
   the combined view uses dashed overlays, while Average only uses the normal

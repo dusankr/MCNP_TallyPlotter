@@ -5,6 +5,7 @@
 
 # libraries
 from modules import config_mod, settings_mod, figure_export_mod, moving_average_mod, window_mod
+from modules.curve_scaling_mod import scaled_label, ratio_label
 import math
 import tkinter as tk
 
@@ -50,6 +51,7 @@ def plot_to_canvas(tally):
     settings_mod.readsave_legend()
 
     tally_to_plot = tally[:]
+    curve_factors = config_mod.plot_settings.get('curve_multipliers', {})
 
     if config_mod.ax2 != None:
         config_mod.ax2.remove()
@@ -105,6 +107,7 @@ def plot_to_canvas(tally):
         
         # take the correct name for legend
         legend_name = tally_obj.legend_name
+        curve_factor = curve_factors.get(name, 1.0)
 
         # check if the multiplier is set and multiply the data, if not set to 1.0 and show a warning
         # Skip multiplier for ratio plots
@@ -121,6 +124,9 @@ def plot_to_canvas(tally):
                 # multiply the data by the multiplier value
                 y_data = [y * config_mod.plot_settings["tally_multiplier"] for y in y_data]
                 # legend_name += ' × ' + str(config_mod.plot_settings["tally_multiplier"])
+
+            y_data = [y * curve_factor for y in y_data]
+            legend_name = scaled_label(legend_name, curve_factor * config_mod.plot_settings['tally_multiplier'])
 
         # return ratio values
         if config_mod.plot_settings["ratio"] != 'no ratio':
@@ -140,7 +146,10 @@ def plot_to_canvas(tally):
                 return  # Stop plotting entirely
             
             # return new curve title for ratio plot
-            legend_name = f"{tally_obj.legend_name}/{reference_tally.legend_name}"
+            reference_factor = curve_factors.get(config_mod.plot_settings['ratio'], 1.0)
+            y_data = [y * (curve_factor / reference_factor) for y in y_data]
+            legend_name = ratio_label(tally_obj.legend_name, curve_factor,
+                                      reference_tally.legend_name, reference_factor)
 
 
         # calculate interval centers
@@ -166,7 +175,7 @@ def plot_to_canvas(tally):
             config_mod.ax.step(x_data, y_data, color=p_color, label=legend_name, linestyle=line_style, linewidth=line_width)
 
         if show_original and config_mod.plot_settings["error_bar"]:
-            err = [a * b for a, b in zip(y_data_err, y_data)]  # abs error
+            err = [abs(a * b) for a, b in zip(y_data_err, y_data)]  # abs error
             # Scale error bar thickness and cap size with line width
             err_linewidth = line_width * 0.7  # Error bar lines slightly thinner than main line
             err_capthick = line_width * 0.7   # Cap thickness matches error bar line
@@ -203,7 +212,9 @@ def plot_to_canvas(tally):
 
         for name in config_mod.xs_data.keys():
             p_color = config_mod.ax._get_lines.get_next_color()
-            config_mod.ax2.plot(config_mod.xs_data[name][0], config_mod.xs_data[name][1], ls="--", label=name, color=p_color)
+            config_mod.ax2.plot(config_mod.xs_data[name][0], config_mod.xs_data[name][1],
+                                ls="--", label=name, color=p_color,
+                                linewidth=config_mod.plot_settings.get('line_width', 1.5))
 
         config_mod.ax2.legend(loc=config_mod.plot_settings["leg_pos"], fontsize=config_mod.plot_settings["leg_size"])
 
