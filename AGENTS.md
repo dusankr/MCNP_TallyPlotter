@@ -2,49 +2,22 @@
 
 ## Project Overview
 
-This project is a desktop application written in Python using Tkinter and ttk.
-
-The primary goals are:
-- Maintainable, modular, and readable code.
-- Reliable operation and long-term compatibility.
-- Clear separation between GUI and application logic.
-- Efficient development without unnecessary complexity.
+MCNP Tally Plotter is a Python desktop application for inspecting and plotting MCNP tally output. This branch migrates the Tkinter interface to PySide6 (Qt 6 Widgets). Use the existing Tkinter application and its tests as the reference for behavior during the port.
 
 ## Technology Stack
 
-- Language: Python 3.12+
-- GUI: Tkinter, ttk, and the existing ttkwidgets components
-- Plotting: Matplotlib embedded with FigureCanvasTkAgg and NavigationToolbar2Tk
-- Numerical processing: NumPy and SciPy, when needed
-- Configuration: TOML using tomllib and tomli_w
-- Input files: MCNP output files; additional formats require their own readers
-- Testing: the existing standard-library unittest suite
-- Dependency management: Follow the existing project configuration.
-
-Do not introduce additional frameworks or dependencies without explaining why they are necessary.
+- Python 3.12+ and PySide6 Widgets.
+- Matplotlib embedded through the QtAgg backend with FigureCanvasQTAgg and NavigationToolbar2QT.
+- Existing numerical libraries and TOML files using tomllib and tomli_w.
+- MCNP output inputs and existing merged output and Excel exports. Add separate readers when new input formats are approved.
+- Standard-library unittest. Use Qt test utilities for widget interactions when needed.
 
 ## Architecture
 
-- Separate GUI code from business logic and data processing.
-- Use one `tk.Tk` root and owned `tk.Toplevel` windows.
-- Use reusable ttk frames for major interface components.
-- Construct interfaces programmatically using grid or pack layout managers.
-- Keep individual classes and modules focused on a clear responsibility.
-- Avoid circular imports and unnecessary global state.
-- Do not overengineer simple functionality.
-
-Preserve the current directory structure while improving boundaries incrementally:
-
-```text
-MCNP_TallyPlotter/
-├── AGENTS.md
-├── mcnp_tally_plot_main.py
-├── modules/
-├── tests/
-└── doc/
-```
-
-Adapt this structure to actual project requirements.
+- Keep the current project layout. Introduce modules as workflows are migrated.
+- Keep parsing, merge validation, numerical transformations, and file serialization independent of GUI libraries. Pass data, settings, and paths explicitly as these boundaries are extracted.
+- Reuse the Tally model and existing calculations. Preserve tally keys, including cell and surface suffixes, and existing configuration and preset formats.
+- Let the UI choose files and present errors. Let the renderer draw into supplied Matplotlib figures and axes. Each plot window owns its canvas, toolbar, and view state.
 
 ## Coding Conventions
 
@@ -59,23 +32,14 @@ Adapt this structure to actual project requirements.
 - Prefer straightforward implementations over clever abstractions.
 - Preserve existing conventions unless there is a good reason to change them.
 
-## Tkinter Guidelines
+## Qt Guidelines
 
-- Prefer standard ttk widgets and existing ttkwidgets components.
-- Use layout managers instead of absolute positioning; do not mix grid and pack within the same parent.
-- Keep computational logic outside GUI classes.
-- Use explicit callbacks and carefully managed variable traces for communication.
-- Suppress traces during configuration synchronization to avoid recursive saves and redraws.
-- Give dialogs an explicit parent; make child editors transient to their owning window.
-- Use grabs only for modal interactions and restore the previous grab on every close path.
-- Handle WM_DELETE_WINDOW as well as close buttons; avoid permanent topmost windows.
-- Never perform long-running calculations in the GUI thread.
-- Use worker threads/processes for lengthy work and queues polled with after() for GUI updates.
-- Update GUI widgets only from the main GUI thread.
-- Ensure proper cleanup of workers, threads, and external resources.
-- Use ttk.Treeview for tabular data and keep the underlying dataset independent of widgets.
-- Keep Matplotlib rendering separate from Tk canvas ownership and numerical transformations.
-- Avoid excessive custom styling when standard ttk widgets are sufficient.
+- Create one QApplication inside a guarded entry point. Importing modules must leave the GUI unopened.
+- Use QMainWindow, reusable QWidget components, standard Qt Widgets, and programmatic layouts.
+- Use QTableView and QAbstractTableModel for the main tally table. Preserve tally identity when sorting, checking rows, or editing legend labels.
+- Use signals and slots for user actions. Block widget signals during configuration synchronization, then refresh deliberately. Respect automatic updates and manual Replot.
+- Parent dialogs to their owning windows. Handle Apply, Cancel, and window closure consistently.
+- Run lengthy file operations in workers. Pass results and errors back through queued signals, update widgets on the GUI thread, and clean up workers during shutdown.
 
 ## Error Handling
 
@@ -88,12 +52,10 @@ Adapt this structure to actual project requirements.
 
 ## Testing
 
-- Use unittest for automated testing: `venv\Scripts\python.exe -m unittest discover -s tests -v`.
-- Keep core functionality independently testable without launching the GUI.
-- Add or update tests when changing important functionality.
-- Include tests for edge cases and invalid inputs.
-- Do not modify tests merely to make failing code appear correct.
-- Report tests that could not be executed.
+- Run the existing unittest suite with the worktree's Python environment, for example `python -m unittest discover -s tests -v`.
+- Keep data and numerical tests runnable without a GUI. Port Tk widget tests to Qt as their workflows are migrated.
+- Use temporary directories for tests that write configuration or output. Keep regression coverage for invalid inputs and existing file formats.
+- Report which tests ran and which Windows interactions were checked manually.
 
 ## Working with the Existing Codebase
 

@@ -1,10 +1,6 @@
-# MCNP Plotter: staged improvement plan
+# MCNP Tally Plotter Qt migration
 
-## Approach
-
-Deliver the small plotting improvements first, followed by architecture work and parser expansion. Each step should be independently reviewable and usable.
-
-Phase 1 was implemented and committed as `ca60553`. The plotting-control follow-up below is also implemented. Larger integrations still include explicit review checkpoints using your example files and independent code.
+The Qt migration starts from Tkinter revision `8b7e7be`, which includes editable legends, individual curve scaling, and shared line width for tally and XS curves. Use this revision for comparisons. Phase 1 plotting work is recorded below, and the existing parser and format roadmap follows the migration milestones.
 
 ## Phase 1 — Small fixes and plotting features
 
@@ -46,28 +42,20 @@ Phase 1 was implemented and committed as `ca60553`. The plotting-control follow-
 - Removed the disabled F8-specific first-two-row skipping blocks. Imports retain all reported rows; the general first-bin visibility control remains available.
 - Regression coverage includes display modes, legacy configuration, restored preferences, the restored two-tab layout, and F8 row retention for single and multiple cells.
 
-## Phase 2 — Frontend/backend boundaries and activity reporting
+## Phase 2 — Qt migration and application boundaries
 
-### Step 4: Establish boundaries incrementally
+1. **Establish the baseline.** Record a unittest run against the Tkinter revision. Set up a separate Qt worktree environment with Python 3.12+ and PySide6. Add a guarded Qt launcher and verify that its module imports without opening a window and that the window opens and closes on Windows.
+2. **Load, select, and plot.** Extract reading from the directory picker and row updates. Pass paths to a GUI-independent reader and return tallies and diagnostics. Show the results in a Qt table and plot a checked tally on a Qt canvas. Compare tally keys, energy bins, values, relative errors, totals, and NPS against Tkinter for the same input.
+3. **Port the main window.** Add directory refresh, checkboxes, numeric sorting, zero-value row styling, editable legends, and the tally-values window. Connect selected and batch merges, total NPS normalization, and Excel export to the existing data operations. Check row identity after sorting, legend persistence after restart, and merged output round trips.
+4. **Port the plot window.** Preserve the Plot settings and Average tabs. Port axis scales, limits and resets, titles, toolbar navigation, legends, ratios, curve scaling, averaging, XS overlays, configuration editors, and figure saving. Give each plot window its own figure, canvas, toolbar, and view state. Compare ordinary and ratio plots, all three average modes, undefined ratio bins, scaling annotations, and XS widths. Check saved-config on and off, editor saves, invalid TOML, external reload, manual Replot, and figure saving after zoom.
+5. **Make Qt the default.** After the workflows above pass, update installation instructions and the documented launcher, and retire Tk dependencies from the migrated application. Run the full suite and manually check dialog ownership, keyboard editing, scrolling, toolbar navigation, save cancellation, and shutdown on Windows. Record any deliberate behavior differences before merging.
 
-Keep the desktop application in one process; no web frontend or server is needed.
+### Activity panel follow-up
 
-- **Frontend:** Tkinter widgets, dialogs, selection, user commands, and embedded plot windows.
-- **Application layer:** coordinates loading, saving, plotting, merging, settings, and progress reporting.
-- **Backend:** parsing, numerical transformations, validation, and merge calculations; receives explicit inputs and returns results without accessing widgets.
-- **Rendering:** receives prepared curves and settings and draws into supplied Matplotlib axes. Tk canvas ownership stays in the frontend.
-- Introduce an application-state object and per-window plot state to gradually replace shared globals. Preserve compatibility adapters while migrating existing callers.
-- Establish a parser result containing datasets and diagnostics. Store source path, tally number, and cell/surface identity explicitly rather than recovering them from display strings.
-- Add a guarded application entry point so importing modules does not launch the GUI.
-
-### Step 5: Add the activity panel
-
-- Add a collapsible, scrollable, read-only activity panel in the main window, with Clear and Copy controls.
-- Replace application `print` diagnostics with Python logging: timestamps, severity, and useful file/tally context.
-- Route logs through a queue drained by Tk’s `after()` callback. Bound retained output to prevent unlimited growth.
-- Report loading summaries, skipped tallies, parse failures, merges, config reloads, and saves.
-- Move lengthy loading operations to a worker through the application layer. Apply results to widgets on the main thread and clean up workers/resources on shutdown.
-- Keep actionable error dialogs where appropriate; routine progress and success messages belong in the panel.
+- Add a collapsible, scrollable, read-only panel with bounded retention and Clear and Copy controls.
+- Route Python logging and worker progress into the panel using queued Qt signals. Include timestamps, severity, and useful file and tally context.
+- Report loading summaries, skipped tallies, parse failures, merges, config reloads, and saves. Keep actionable dialogs for errors that require user attention.
+- Verify responsive loading and clean worker shutdown.
 
 ## Phase 3 — Parser reliability and format expansion
 
@@ -108,13 +96,7 @@ Keep the desktop application in one process; no web frontend or server is needed
 
 MCTAL and fmesh can proceed independently once the shared boundaries are established.
 
-## Validation and delivery
+## Parser and format validation
 
-- **Small fixes:** manually verify Windows dialog stacking, editor closure, save cancellation/failure, and ratio-title restoration.
-- **Presets/settings:** verify internal-editor saves, external-file reloads, invalid TOML handling, and restart persistence.
-- **Moving average:** verify known numerical results, boundaries, short datasets, zeros, invalid ratio bins, redraws, and unchanged source data.
-- **Architecture/activity:** verify backend use without launching Tk, responsive loading, main-thread widget updates, and clean shutdown.
-- **Parsers:** use real fixtures plus regression tests for multiple cells, spacing variations, malformed/truncated blocks, excluded types, and merged-file round trips.
-- **New formats:** compare imported data against independently known results before enabling broader support.
-
-Steps 1–3 and the plotting-control follow-up are complete. The larger restructuring remains in Phase 2, followed by the example-driven parser and format work in Phase 3.
+- Use real fixtures and regression tests for multiple cells, spacing variations, malformed or truncated blocks, excluded tally types, and merged file round trips.
+- Compare new input formats against independently known results before widening support.
