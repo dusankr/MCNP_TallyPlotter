@@ -14,10 +14,24 @@ MCNP Tally Plotter is a Python desktop application for inspecting and plotting M
 
 ## Architecture
 
-- Keep the current project layout. Introduce modules as workflows are migrated.
-- Keep parsing, merge validation, numerical transformations, and file serialization independent of GUI libraries. Pass data, settings, and paths explicitly as these boundaries are extracted.
-- Reuse the Tally model and existing calculations. Preserve tally keys, including cell and surface suffixes, and existing configuration and preset formats.
-- Let the UI choose files and present errors. Let the renderer draw into supplied Matplotlib figures and axes. Each plot window owns its canvas, toolbar, and view state.
+Migrate one working feature at a time into this target layout. Keep the launcher, tests, and documentation at the repository root.
+
+```text
+mcnp_tally_plot_main.py    # Guarded launcher
+tallyplotter/
+    core/                 # Tally model, validation and spectrum and merge calculations
+    io/                   # MCNP and XS readers, TOML, merged output and Excel writers
+    plotting/             # Curve preparation and rendering into supplied Matplotlib axes
+    application.py        # Loaded tallies and workflows that use stable tally IDs
+    ui/qt/                # Windows, table models, dialogs, canvas, toolbar and workers
+tests/
+doc/
+```
+
+- Keep toolkit imports inside `ui/qt/`. Backend operations take paths, IDs, tally objects, and settings as arguments. They return results and diagnostics or raise specific exceptions. The UI chooses files and presents errors.
+- Let `application.py` own the loaded collection and resolve selected IDs, including cell and surface suffixes. For example, a merge command receives the checked IDs and merge mode. A Qt row index is meaningful only within the table view.
+- Reuse the existing tally model and calculations. Keep file formats and TOML keys compatible. Use functions for calculations and file operations, and classes for owned state and Qt interfaces. Split the application module when distinct responsibilities emerge.
+- Keep curve preparation independent of the canvas. Pass prepared data and explicit settings to a renderer that draws on supplied axes. Each plot window owns its selections, settings, figure, axes, canvas, and toolbar. Initialize settings from defaults or saved preferences and give each window its own copy of mutable values.
 
 ## Coding Conventions
 
