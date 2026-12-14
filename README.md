@@ -39,6 +39,24 @@ The `plotter_env` can be activated trough **Anaconda Prompt** or with **Anaconda
 python mcnp_tally_plot_main.py
 ```
 
+### Qt migration preview on Windows
+
+From the migration worktree, use a separate environment. The Windows commands
+below assume that `python` points to a standard CPython 3.12 or later
+installation. PySide6 Essentials provides the Qt Widgets used by the preview.
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install PySide6-Essentials matplotlib tomli-w ttkwidgets pandas openpyxl pywin32
+.\.venv\Scripts\python.exe mcnp_tally_plot_main.py --qt
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+The Qt preview can load a directory of MCNP output, show tally metadata, and
+plot checked spectra with a Matplotlib toolbar. For merges, Excel export,
+legend editing, and the full plotting controls, run the launcher without
+`--qt` to use Tkinter.
+
 ## Short description of MCNP Plotter
 
 * this plotter was created for quick and efficient visualization of 2D tally data extracted from MCNP output files,

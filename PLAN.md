@@ -44,7 +44,18 @@ The Qt migration starts from Tkinter revision `8b7e7be`, which includes editable
 
 ## Phase 2 — Qt migration and application boundaries
 
-**Planned work.** Adopt the package layout in [AGENTS.md](AGENTS.md#architecture) as each workflow moves. The application owns loaded tallies. Each plot window owns its working settings and view.
+Adopt the package layout in [AGENTS.md](AGENTS.md#architecture) as each workflow moves. The application owns loaded tallies. Each plot window owns its working settings and view.
+
+**Progress on steps 1 and 2.** At Tkinter revision `8b7e7be`, 83 of 119 tests
+passed on Windows. The remaining 36 Tk widget tests skipped because Tcl could
+not initialize under the test account. The launcher now opens no window on
+import and offers the Qt preview with `--qt`. The preview loads a directory in
+a worker thread and plots spectra for checked tally IDs. Both tally IDs and
+every stored field matched the baseline on the same synthetic multi-cell output.
+The Qt build passed 86 of 122 tests with the same 36 Tk skips. This included
+a Qt interaction test and a separate startup and shutdown smoke check using
+the native Windows platform plugin. Settings and other workflows will be
+added in the following steps.
 
 1. **Record the baseline.** Run the existing unittest suite at Tkinter revision `8b7e7be` and record the results. Document a separate Python 3.12+ and PySide6 environment for the Qt worktree. Add a guarded launcher and verify that importing it opens no window and that the application starts and closes on Windows.
 2. **Load, select, and plot.** Let the Qt window choose a directory, the reader in `io/` return tallies and diagnostics, and `application.py` own the collection. The Qt table exposes checked tally IDs. Pass the selected data and settings to `plotting/`, then draw into the window's axes. Compare keys, bins, values, relative errors, totals, and NPS with the baseline on the same input.
