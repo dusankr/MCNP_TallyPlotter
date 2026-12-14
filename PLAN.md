@@ -57,6 +57,12 @@ a Qt interaction test and a separate startup and shutdown smoke check using
 the native Windows platform plugin. Settings and other workflows will be
 added in the following steps.
 
+**Step 3 implemented.** Qt supports directory refresh, numeric sorting,
+persistent legend edits, tally values, selected and batch merges, total NPS
+normalization, and Excel export. The tests cover editing and merging after
+sorting, legend persistence, reload of merged files, and the shared backend
+workflow with neither GUI toolkit imported. Step 4 covers the plot controls.
+
 1. **Record the baseline.** Run the existing unittest suite at Tkinter revision `8b7e7be` and record the results. Document a separate Python 3.12+ and PySide6 environment for the Qt worktree. Add a guarded launcher and verify that importing it opens no window and that the application starts and closes on Windows.
 2. **Load, select, and plot.** Let the Qt window choose a directory, the reader in `io/` return tallies and diagnostics, and `application.py` own the collection. The Qt table exposes checked tally IDs. Pass the selected data and settings to `plotting/`, then draw into the window's axes. Compare keys, bins, values, relative errors, totals, and NPS with the baseline on the same input.
 3. **Port main-window workflows.** Move merge calculations into `core/` and persistence into `io/` as the Qt actions are connected. Cover directory refresh, numeric sorting, checkbox selection, zero-value highlighting, editable legends, the values table, selected and batch merges, total NPS normalization, and Excel export. Verify that sorting preserves which tally is edited or merged, edited legends survive restart, and merged output reloads with the expected results.

@@ -8,6 +8,7 @@ import re
 import stat
 
 from modules.tally_data import Tally
+from tallyplotter.core.spectrum import flux_norm
 
 
 logger = logging.getLogger(__name__)
@@ -128,18 +129,6 @@ def cutoff_func(content):
             return cutoff_dict
         if k == len(content) - 1:
             return cutoff_dict
-
-
-# calculate flux bin normalization per 1 MeV
-def flux_norm(energy, flux):
-    fl_n = [0]
-    for i in range(1, len(flux)):
-        if (energy[i] - energy[i - 1]) == 0:
-            fl_n.append(0)
-        else:
-            fl_n.append(flux[i] / (energy[i] - energy[i - 1]))
-
-    return fl_n
 
 
 # parse statistical check information from MCNP output

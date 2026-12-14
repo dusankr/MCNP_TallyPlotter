@@ -6,6 +6,7 @@
 from modules import config_mod
 from modules.moving_average_mod import validate_window
 from modules.curve_scaling_mod import validate_curve_multipliers
+from tallyplotter.io.legends import write_label
 import pathlib
 import shutil
 import copy
@@ -471,33 +472,6 @@ def update_tally_legend(tally_key: str, name: str, fname=LEGEND_CONFIG_FILE) -> 
     """Persist one legend label and update the loaded tally after a successful write."""
     if tally_key not in config_mod.tallies:
         raise KeyError(f'Unknown tally: {tally_key}')
-    label = name.strip()
-    if not label:
-        raise ValueError('Legend description cannot be empty.')
-
-    path = pathlib.Path(fname)
-    if path.exists():
-        with path.open('rb') as source:
-            data = tomllib.load(source)
-    else:
-        data = {}
-    legend = data.setdefault('legend', {})
-    if not isinstance(legend, dict):
-        raise ValueError('The [legend] section must be a TOML table.')
-    legend[tally_key] = label
-
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile('wb', dir=path.parent, prefix=f'.{path.name}.',
-                                         suffix='.tmp', delete=False) as destination:
-            temporary = pathlib.Path(destination.name)
-            tomli_w.dump(data, destination)
-        temporary.replace(path)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
-
+    label = write_label(pathlib.Path(fname), tally_key, name)
     config_mod.tallies[tally_key].legend_name = label
     return label
-
-

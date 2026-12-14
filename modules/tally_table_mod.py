@@ -6,31 +6,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from modules import config_mod
-
-
-def tally_value_rows(tally):
-    """Return the real energy-bin rows, followed by the reported total."""
-    rows = list(
-        zip(
-            tally.energy[1:],
-            tally.flux[1:],
-            tally.error[1:],
-            tally.flux_normalized[1:],
-        )
-    )
-
-    if tally.total is not None:
-        rows.append(("Total", tally.total, tally.total_error, None))
-
-    return rows
-
-
-def _format_number(value):
-    if value is None:
-        return ""
-    if isinstance(value, str):
-        return value
-    return f"{value:.8E}"
+from tallyplotter.core.spectrum import format_number, tally_value_rows
 
 
 def open_tally_values_window(parent, tally_key, tally):
@@ -85,16 +61,16 @@ def open_tally_values_window(parent, tally_key, tally):
     bin_number = 0
     for energy, value, error, normalized in tally_value_rows(tally):
         if energy == "Total":
-            displayed = ("", "Total", _format_number(value), _format_number(error), "")
+            displayed = ("", "Total", format_number(value), format_number(error), "")
             table.insert("", "end", values=displayed, tags=("total",))
         else:
             bin_number += 1
             displayed = (
                 bin_number,
-                _format_number(energy),
-                _format_number(value),
-                _format_number(error),
-                _format_number(normalized),
+                format_number(energy),
+                format_number(value),
+                format_number(error),
+                format_number(normalized),
             )
             table.insert("", "end", values=displayed)
 

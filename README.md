@@ -52,10 +52,12 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-The Qt preview can load a directory of MCNP output, show tally metadata, and
-plot checked spectra with a Matplotlib toolbar. For merges, Excel export,
-legend editing, and the full plotting controls, run the launcher without
-`--qt` to use Tkinter.
+The Qt preview supports directory refresh, column sorting, legend editing,
+tally values, selected and batch merges, normalization by total NPS, Excel
+export, and spectrum plots. Double-click a **Legend** cell to edit it, or
+double-click the tally ID to inspect its values. The Qt and Tkinter interfaces
+share `legend.toml` and the existing output formats. For the full plotting
+controls, run the launcher without `--qt`.
 
 ## Short description of MCNP Plotter
 
