@@ -14,7 +14,8 @@ from matplotlib.figure import Figure
 
 from tallyplotter.application import TallyCollection
 from tallyplotter.io.mcnp_output import read_directory
-from tallyplotter.plotting.spectrum import SpectrumSettings, prepare_spectra, render_spectra
+from tallyplotter.io.plot_settings import default_plot_settings
+from tallyplotter.plotting.spectrum import prepare_spectra, render_spectra
 
 
 def write_multicell(directory: Path) -> Path:
@@ -72,8 +73,8 @@ class SpectrumWorkflowTests(unittest.TestCase):
 
         collection = TallyCollection()
         collection.replace(directory, result)
-        settings = SpectrumSettings(x_scale='linear', y_scale='linear')
-        spectra = prepare_spectra(collection.select(['run_4_cell_99']), settings)
+        settings = dict(default_plot_settings(), x_scale='linear', y_scale='linear')
+        spectra = prepare_spectra({'run_4_cell_99': collection.tally('run_4_cell_99')}, settings)
         axes = Figure().add_subplot()
         render_spectra(axes, spectra, settings)
         self.assertEqual(list(axes.lines[0].get_ydata()), [0, 3, 5])
@@ -95,7 +96,11 @@ class QtPreviewTests(unittest.TestCase):
 
         platform = os.environ.get('QT_QPA_PLATFORM', 'offscreen')
         application = QApplication.instance() or QApplication(['tallyplotter', '-platform', platform])
-        window = MainWindow()
+        from PySide6.QtCore import QSettings
+        from tallyplotter.ui.qt.dialog_history import DialogHistory
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        history = DialogHistory(QSettings(str(Path(folder)/"folders.ini"), QSettings.Format.IniFormat))
+        window = MainWindow(history=history)
         self.addCleanup(application.processEvents)
         self.addCleanup(window.close)
         window.show()

@@ -1,0 +1,95 @@
+"""Exercise plot settings at their GUI and renderer boundaries."""
+
+import importlib.util
+import math
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from matplotlib.figure import Figure
+
+from modules.tally_data import Tally
+from tallyplotter.io.plot_settings import default_plot_settings, load_settings, save_settings
+from tallyplotter.plotting.spectrum import prepare_spectra, render_spectra
+
+
+def sample_tallies():
+    return {
+        key: Tally(4, 4, 'neutrons', [0., 1., 2.], values, [0., .1, .1],
+                   0., values, legend_name=key)
+        for key, values in [('source', [0., 4., 8.]), ('reference', [0., 2., 0.])]
+    }
+
+
+class RenderControlsTests(unittest.TestCase):
+    def test_ratio_scale_average_gaps_and_secondary_axis_are_headless(self):
+        settings = dict(default_plot_settings(), ratio='reference', moving_average_mode='both',
+                        curve_multipliers={'source': 4., 'reference': 2.},
+                        line_width=3., ratio_reference_line=True, xs_switch=True)
+        tallies = sample_tallies()
+        spectra = prepare_spectra(tallies, settings)
+        self.assertEqual(spectra[0].values, [0., 4., 0.])
+        self.assertEqual(spectra[0].average[0], 4.)
+        self.assertTrue(math.isnan(spectra[0].average[1]))
+        axes = Figure().add_subplot()
+        secondary = render_spectra(axes, spectra, settings, {'XS': ([1., 2.], [3., 4.])})
+        self.assertEqual(axes.get_ylabel(), 'Ratio (-)')
+        self.assertIn('source × 4', axes.lines[0].get_label())
+        self.assertEqual(list(axes.lines[-1].get_ydata()), [1., 1.])
+        self.assertEqual(secondary.lines[0].get_linewidth(), 3.)
+        self.assertEqual(list(secondary.lines[0].get_ydata()), [3., 4.])
+        self.assertEqual(tallies['source'].flux, [0., 4., 8.])
+
+
+@unittest.skipUnless(importlib.util.find_spec('PySide6'), 'PySide6 is not installed')
+class PlotControlsTests(unittest.TestCase):
+    def test_saved_settings_manual_replot_and_export_are_isolated(self):
+        from PySide6.QtWidgets import QApplication, QFileDialog, QWidget
+        from tallyplotter.ui.qt.plot_window import PlotWindow
+
+        app = QApplication.instance() or QApplication([
+            'tallyplotter', '-platform', os.environ.get('QT_QPA_PLATFORM', 'offscreen')
+        ])
+        parent = QWidget()
+        self.addCleanup(app.processEvents)
+        with tempfile.TemporaryDirectory() as directory:
+            from PySide6.QtCore import QSettings
+            from tallyplotter.ui.qt.dialog_history import DialogHistory
+            parent.history = DialogHistory(QSettings(str(Path(directory)/"folders.ini"), QSettings.Format.IniFormat))
+            path = Path(directory) / 'config.toml'
+            settings = dict(default_plot_settings(), y_scale='linear', export_dir_path=path.parent,
+                            curve_multipliers={'source': 2.})
+            save_settings(path, settings)
+            tallies = sample_tallies()
+            first = PlotWindow(tallies, parent, use_saved_config=True, config_path=path)
+            second = PlotWindow(tallies, parent, config_path=path)
+            self.assertEqual(list(first.axes.lines[0].get_ydata()), [0., 8., 16.])
+            self.assertEqual(list(second.axes.lines[0].get_ydata()), [0., 4., 8.])
+            first.controls.fields['Auto replot'].setChecked(False)
+            choice = first.controls.fields['moving_average_mode']
+            choice.setCurrentIndex(choice.findData('average'))
+            first.controls.fields['y_max'].setText('22')
+            self.assertEqual(first.settings['moving_average_mode'], 'original')
+            first.replot()
+            self.assertIn('moving average', first.axes.lines[0].get_label())
+            self.assertEqual(first.axes.get_ylim()[1], 22)
+            self.assertNotEqual(second.axes.get_ylim()[1], 22)
+            first.save_settings()
+            self.assertEqual(load_settings(path)['y_max'], 22)
+            path.write_text('[broken', encoding='utf-8')
+            first.reload_settings()
+            self.assertEqual(first.axes.get_ylim()[1], 22)
+            self.assertIn('Could not load', first.statusBar().currentMessage())
+            figure_path = path.parent / 'spectrum'
+            before = tuple(first.figure.get_size_inches())
+            with patch.object(QFileDialog, 'getSaveFileName',
+                              return_value=(str(figure_path), 'PNG (*.png)')):
+                first.toolbar.save_figure()
+            self.assertTrue(figure_path.with_suffix('.png').is_file())
+            self.assertEqual(tuple(first.figure.get_size_inches()), before)
+            first.close()
+            second.close()
+            app.processEvents()
+            self.assertFalse(first.canvas._draw_pending)

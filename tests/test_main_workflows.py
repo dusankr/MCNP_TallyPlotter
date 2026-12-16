@@ -14,6 +14,8 @@ from openpyxl import load_workbook
 
 from tallyplotter.application import TallyCollection
 from tallyplotter.io.mcnp_output import read_directory, read_output
+from tallyplotter.io.plot_settings import default_plot_settings
+from tallyplotter.plotting.spectrum import prepare_spectra
 
 
 def write_tally(path: Path, number: int, histories: int, value: int, second_cell=False) -> None:
@@ -68,10 +70,9 @@ class BackendWorkflows(unittest.TestCase):
             self.assertEqual(rows[2][6:11], ('a', 1, 2, 2, 0.1))
             self.assertEqual(rows[10][0], '---')
 
-            reference, numerator = collection.select(selected)
-            _, ratio, _, success = numerator.calculate_ratio(reference, normalized=False)
-            self.assertTrue(success)
-            self.assertEqual(ratio[1:], [2, 2])
+            settings = dict(default_plot_settings(), ratio=selected[0], data_var=False)
+            ratio, = prepare_spectra({key: collection.tally(key) for key in selected}, settings)
+            self.assertEqual(ratio.values[1:], [2, 2])
 
     def test_workflows_in_fresh_process_without_tk_or_qt(self):
         command = (
@@ -115,7 +116,10 @@ class QtMainWorkflows(unittest.TestCase):
         write_tally(directory / 'b.o', 10, 30, 6)
         write_tally(directory / 'c.o', 10, 10, 2)
         legend_path = base / 'legend.toml'
-        window = MainWindow(legend_path)
+        from PySide6.QtCore import QSettings
+        from tallyplotter.ui.qt.dialog_history import DialogHistory
+        history = DialogHistory(QSettings(str(base/"folders.ini"), QSettings.Format.IniFormat))
+        window = MainWindow(legend_path, history=history)
         self.addCleanup(app.processEvents)
         self.addCleanup(window.close)
         window.show()

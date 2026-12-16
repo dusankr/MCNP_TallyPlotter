@@ -61,13 +61,29 @@ added in the following steps.
 persistent legend edits, tally values, selected and batch merges, total NPS
 normalization, and Excel export. The tests cover editing and merging after
 sorting, legend persistence, reload of merged files, and the shared backend
-workflow with neither GUI toolkit imported. Step 4 covers the plot controls.
+workflow with neither GUI toolkit imported.
+
+**Step 4 implemented in the Qt preview.** The plot window now exposes the Plot
+settings and Average tabs, ratios, scaling, XS overlays, axis and toolbar range
+controls, presets, and figure export. It owns its settings and figure and saves
+preferences explicitly through **Save settings**. Qt and Tkinter use the same
+TOML validation and XS reader. Automated checks cover headless rendering,
+saved-setting reloads, manual Replot, independent windows, and toolbar export.
+The Windows manual checks in step 5 remain open.
 
 1. **Record the baseline.** Run the existing unittest suite at Tkinter revision `8b7e7be` and record the results. Document a separate Python 3.12+ and PySide6 environment for the Qt worktree. Add a guarded launcher and verify that importing it opens no window and that the application starts and closes on Windows.
 2. **Load, select, and plot.** Let the Qt window choose a directory, the reader in `io/` return tallies and diagnostics, and `application.py` own the collection. The Qt table exposes checked tally IDs. Pass the selected data and settings to `plotting/`, then draw into the window's axes. Compare keys, bins, values, relative errors, totals, and NPS with the baseline on the same input.
 3. **Port main-window workflows.** Move merge calculations into `core/` and persistence into `io/` as the Qt actions are connected. Cover directory refresh, numeric sorting, checkbox selection, zero-value highlighting, editable legends, the values table, selected and batch merges, total NPS normalization, and Excel export. Verify that sorting preserves which tally is edited or merged, edited legends survive restart, and merged output reloads with the expected results.
 4. **Port plot workflows.** Keep the Plot settings and Average tabs. Cover axis scales and limits, resets and toolbar navigation, titles, legends, ratios, scaling, averaging, XS overlays, presets, configuration editors, and figure saving. Check all three average modes, undefined ratio bins, scale annotations, XS line widths, saved-config on and off, invalid TOML, external reload, and figure saving after zoom. Open two plots of the same tally and verify that changing one window's range, factor, or average leaves the other plot's values and view intact.
-5. **Make Qt the default after parity.** Update the launcher and user documentation. Retire Tk adapters and shared figure and axes globals once the last caller has migrated. Run the full suite and manually check dialog ownership, keyboard editing, scrolling, toolbar navigation, save cancellation, and shutdown on Windows. Record deliberate behavior differences before merging.
+5. **Make Qt the default after parity.** Complete the pre-cutover milestones below before changing the launcher. Update the launcher and user documentation. Retire Tk adapters and shared figure and axes globals once the last caller has migrated. Run the full suite and manually check dialog ownership, keyboard editing, scrolling, toolbar navigation, save cancellation, and shutdown on Windows. Record deliberate behavior differences before merging.
+
+### Pre-cutover milestones in the Qt preview
+
+- **Output discovery and reading.** The shared reader now skips recognizable binary files before decoding and scans text incrementally for numbered tally blocks, including extensionless and merged outputs. The sibling real-output corpus contains 52 spectra. A before/after comparison matched every stored field and ID, including independent cells and surfaces. On one Windows run the process peak working set fell from 137 MiB to 40 MiB. A separate mixed-directory check with three real outputs, a workbook, a binary runtape signature, XDMF and text reproduced nine spectra exactly. The new reader skipped all four unrelated files without errors (0.23 s and 34 MiB versus 0.21 s and 75 MiB in that run). Additional tally formats and the F8 investigation remain separate work.
+- **Dialog history.** Qt stores successful work, mesh input, figure, data export, XS and mesh-merge locations in per-user settings. Legacy TOML paths seed new history. Restoring a folder and restoring an XS overlay are independent.
+- **HDF5 FMESH.** A dedicated main-window tab and mesh viewer support rectilinear XDMF/HDF5, time-zero slices, mean/error maps, cut profiles, per-energy and combined plots, batch figures, CSV and reloadable additive merges. Regression fixtures exercise the file references, numerical results and viewer. Acceptance still requires comparison with a representative production XDMF/runtape pair. MSHT and arbitrary-time plotting are outside this milestone.
+- **Cross-section overlays.** The Qt reader accepts IAEA text, neutron ENDF-6 MF=3 tabulations and continuous-energy neutron ACE. Tests verify known points and selected reaction persistence. Raw ENDF plots represent the supplied tables.
+- **Cutover.** The full Windows suite passed all 132 tests with no skips. The normal Qt launcher opened on the spectrum tab, switched to FMESH and closed cleanly on the native Windows plugin. Synthetic HDF5 slices for all three planes and two energies, plus both additive merge arrays, matched the standalone prototype. Keep the Qt launcher opt-in through the real mesh comparison and hands-on Windows acceptance.
 
 ### Architecture acceptance checks
 
@@ -108,9 +124,9 @@ workflow with neither GUI toolkit imported. Step 4 covers the plot controls.
 - Integrate loading, table display, plotting, and applicable merge validation through the shared application layer.
 - Require a reviewed format/support specification before starting the parser implementation.
 
-### Step 8: Fmesh integration
+### Step 8: Fmesh integration (implemented in the pre-cutover preview)
 
-**Design checkpoint:** review your independent implementation, a representative XDMF file, and its referenced HDF5 runtape.
+**Acceptance checkpoint:** compare the implemented viewer and exports with the independent implementation using a representative XDMF file and referenced HDF5 runtape.
 
 - Separate mesh loading and numerical operations from its plotting controls.
 - Introduce a dedicated mesh dataset model rather than forcing mesh arrays into the current spectrum model.

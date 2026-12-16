@@ -47,7 +47,7 @@ installation. PySide6 Essentials provides the Qt Widgets used by the preview.
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install PySide6-Essentials matplotlib tomli-w ttkwidgets pandas openpyxl pywin32
+.\.venv\Scripts\python.exe -m pip install PySide6-Essentials matplotlib tomli-w ttkwidgets pandas openpyxl pywin32 h5py endf
 .\.venv\Scripts\python.exe mcnp_tally_plot_main.py --qt
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
@@ -56,8 +56,51 @@ The Qt preview supports directory refresh, column sorting, legend editing,
 tally values, selected and batch merges, normalization by total NPS, Excel
 export, and spectrum plots. Double-click a **Legend** cell to edit it, or
 double-click the tally ID to inspect its values. The Qt and Tkinter interfaces
-share `legend.toml` and the existing output formats. For the full plotting
-controls, run the launcher without `--qt`.
+share `legend.toml` and the existing output formats.
+
+The main window opens on **2D tallies**. Its directory scan recognizes text
+outputs regardless of filename extension and skips common binary formats. The
+Qt dialogs remember successful destinations across restarts. Spectrum and mesh
+figures share a figure folder, and CSV and XLSX share a data-export folder.
+Browsing history is independent of **Use saved config**.
+
+On **FMESH**, choose **Add XDMF files** and select one or more mesh tallies.
+The catalog resolves HDF5 paths relative to each XDMF file. **Plot selected**
+opens a viewer for each compatible group. Pick a dataset, energy and plane,
+then use **Apply**. Plots display mesh-local coordinates at time index zero.
+Select a cell or the zero plane. When zero is a shared boundary, the viewer
+averages the two neighbors and propagates independent spatial uncertainties.
+The multiplier defaults to 1 and applies to mean values.
+
+Choose **Line profiles** for horizontal and vertical cuts. **Plot settings**
+controls the cut positions, scales, colormaps and limits. **Save displayed
+figure** exports the current view. **Export slice CSV** writes the selected
+plane for all energies. **Export batch CSV** writes one CSV per selected mesh. A derived energy total has a blank relative uncertainty
+when the source has no stored total. **Export batch figures** saves each
+selected dataset independently using the viewer controls. Bulk energy plots
+omit bin 0 when other bins are available. **Merge selected** adds compatible
+mesh tallies, propagates independent uncertainties, and creates a new HDF5/XDMF
+pair. Select the new catalog entry to inspect it.
+
+In a spectrum window, **Read XS** accepts the existing IAEA text export,
+neutron ENDF-6 evaluations and continuous-energy neutron ACE files. Choose
+one or more available material/table and reaction entries using Ctrl or Shift.
+ENDF-6 overlays show the supplied MF=3 tabulations. They do not reconstruct
+resonances. The overlay uses MeV and barns. **Save settings** remembers the
+file, format and selected curves for **Use saved config**. A missing source
+or reaction is reported in the plot window and the spectrum remains usable.
+
+The Qt plot window places the chart and its toolbar on the left. On the right,
+**Plot settings** groups related controls into two columns. Find scales, data
+display, legend, grid, and figure export on the left of the settings panel.
+Cross sections, configuration, axis ranges, multipliers, and titles are on the
+right. Use **Average** for the curve display mode and smoothing window.
+
+Toolbar navigation updates the range fields. Each plot window keeps its own
+settings. Turn off **Auto replot** in the footer to apply edits with **Replot**.
+**Save settings** writes the shared `config.toml`. Check **Use saved config** in
+the main window to apply that file when opening a plot, or use **Reload
+settings** in the plot window. **Save figure** exports the displayed plot.
 
 ## Short description of MCNP Plotter
 

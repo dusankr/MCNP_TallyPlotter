@@ -1,15 +1,15 @@
 """Read the existing energy-binned MCNP output format without a GUI."""
 
-from dataclasses import dataclass, field
-from decimal import Decimal, InvalidOperation
+import codecs
 import logging
-from pathlib import Path
 import re
 import stat
+from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
 
 from modules.tally_data import Tally
 from tallyplotter.core.spectrum import flux_norm
-
 
 logger = logging.getLogger(__name__)
 
@@ -33,8 +33,8 @@ class ReadResult:
 
 def file_is_hidden(path: Path) -> bool:
     """Skip dot files and files with the Windows hidden attribute."""
-    attributes = getattr(path.stat(), 'st_file_attributes', 0)
-    return path.name.startswith('.') or bool(attributes & stat.FILE_ATTRIBUTE_HIDDEN)
+    attributes = getattr(path.stat(), "st_file_attributes", 0)
+    return path.name.startswith(".") or bool(attributes & stat.FILE_ATTRIBUTE_HIDDEN)
 
 
 def read_directory(path: Path) -> ReadResult:
@@ -59,7 +59,7 @@ def parse_tally_nps(header):
     if match is None:
         return None
     try:
-        value = Decimal(match[1].replace('D', 'E').replace('d', 'e'))
+        value = Decimal(match[1].replace("D", "E").replace("d", "e"))
         if value.is_finite() and value > 0 and value == value.to_integral_value():
             return int(value)
     except InvalidOperation:
@@ -76,372 +76,227 @@ def parse_tally_total(line):
         return None, None
 
 
-# return cutoff value from output or use a default value
+DEFAULT_CUTOFFS = {
+    "neutron": 0.0000e00,
+    "photon": 1.0000e-03,
+    "electron": 1.0000e-03,
+    "mu_minus": 1.1261e-01,
+    "Aneutron": 0.0000e00,
+    "nu_e": 0.0000e00,
+    "nu_m": 0.0000e00,
+    "proton": 1.0000e00,
+    "lambda0": 1.0000e00,
+    "sigma+": 1.2676e00,
+    "sigma-": 1.2762e00,
+    "xi0": 1.0000e00,
+    "xi_minus": 1.4082e00,
+    "omega-": 1.7825e00,
+    "mu_plus": 1.1261e-01,
+    "Anu_e": 0.0000e00,
+    "Anu_m": 0.0000e00,
+    "Aproton": 1.0000e00,
+    "pi_plus": 1.4875e-01,
+    "pi_zero": 0.0000e00,
+    "k_plus": 5.2614e-01,
+    "k0_short": 0.0000e00,
+    "k0_long": 0.0000e00,
+    "Alambda0": 1.0000e00,
+    "Asigma+": 1.2676e00,
+    "Asigma-": 1.2762e00,
+    "Axi0": 1.0000e00,
+    "xi_plus": 1.4082e00,
+    "Aomega-": 1.7825e00,
+    "deuteron": 2.0000e00,
+    "triton": 3.0000e00,
+    "helion": 3.0000e00,
+    "alpha": 4.0000e00,
+    "pi_minus": 1.4875e-01,
+    "k_minus": 5.2614e-01,
+    "heavyion": 5.0000e00,
+}
+
+
 def cutoff_func(content):
-    # default values table 2-2. in MCNP6.2 manual (MeV):
-    cutoff_dict = {
-        "neutron": 0.0000E+00,
-        "photon": 1.0000E-03,
-        "electron": 1.0000E-03,
-        "mu_minus": 1.1261E-01,
-        "Aneutron": 0.0000E+00,
-        "nu_e": 0.0000E+00,
-        "nu_m": 0.0000E+00,
-        "proton": 1.0000E+00,
-        "lambda0": 1.0000E+00,
-        "sigma+": 1.2676E+00,
-        "sigma-": 1.2762E+00,
-        "xi0": 1.0000E+00,
-        "xi_minus": 1.4082E+00,
-        "omega-": 1.7825E+00,
-        "mu_plus": 1.1261E-01,
-        "Anu_e": 0.0000E+00,
-        "Anu_m": 0.0000E+00,
-        "Aproton": 1.0000E+00,
-        "pi_plus": 1.4875E-01,
-        "pi_zero": 0.0000E+00,
-        "k_plus": 5.2614E-01,
-        "k0_short": 0.0000E+00,
-        "k0_long": 0.0000E+00,
-        "Alambda0": 1.0000E+00,
-        "Asigma+": 1.2676E+00,
-        "Asigma-": 1.2762E+00,
-        "Axi0": 1.0000E+00,
-        "xi_plus": 1.4082E+00,
-        "Aomega-": 1.7825E+00,
-        "deuteron": 2.0000E+00,
-        "triton": 3.0000E+00,
-        "helion": 3.0000E+00,
-        "alpha": 4.0000E+00,
-        "pi_minus": 1.4875E-01,
-        "k_minus": 5.2614E-01,
-        "heavyion": 5.0000E+00
-    }
-
-    for k in range(0, len(content)):
-        if "print table 101" in str(content[k]):
-            y = k + 6
-            line = content[y].split()
-            while len(line) != 0:
-                cutoff_dict[line[2]] = float(line[3])
-                y += 1
-                line = content[y].split()
-            return cutoff_dict
-        if k == len(content) - 1:
-            return cutoff_dict
+    """Overlay printed table 101 values on the MCNP transport defaults."""
+    cutoffs = DEFAULT_CUTOFFS.copy()
+    inside = found = False
+    for line in content:
+        if "print table 101" in line:
+            inside = True
+        elif inside:
+            words = line.split()
+            if len(words) >= 4 and words[0].isdigit():
+                cutoffs[words[2]] = float(words[3])
+                found = True
+            elif found:
+                break
+    return cutoffs
 
 
-# parse statistical check information from MCNP output
 def parse_statistical_checks(content, start_index, tally_num):
-    """
-    Parse the statistical check table that appears after tally data.
+    """Read the reported TFC diagnostics in the existing post-table search window."""
+    checks = relative_error = variance = fom = slope = "N/A"
+    heading = "results of 10 statistical checks for the estimated answer for the tally fluctuation chart (tfc) bin of tally"
+    section = content[start_index : start_index + 200]
+    for index, line in enumerate(section):
+        text = line.strip().lower()
+        if text.startswith("fom =") and "(histories/minute)" in text:
+            fom = line.rsplit("=", 1)[-1].strip()
+        if heading not in text or not re.search(rf"\btally\s+{re.escape(str(tally_num))}\b", text):
+            continue
+        for row in range(index + 1, min(index + 50, len(section))):
+            fields = section[row].split()
+            if fields[:1] != ["observed"]:
+                continue
+            if len(fields) >= 11:
+                relative_error, variance, slope = fields[2], fields[5], fields[10]
+            for verdict in section[row + 1 : row + 5]:
+                if verdict.lstrip().startswith("passed?"):
+                    checks = f"{verdict.split().count('yes')}/10"
+                    break
+            break
+    return checks, relative_error, variance, fom, slope
 
-    Args:
-        content: List of lines from MCNP output file
-        start_index: Index to start searching from (after 'total' line)
-        tally_num: Tally number to verify in table title
 
-    Returns:
-        Tuple of (checks_passed, relative_error, variance_of_variance, figure_of_merit, slope)
-        All as strings, or 'N/A' if parsing fails
-    """
-    checks_passed = "N/A"
-    relative_error = "N/A"
-    variance_of_variance = "N/A"
-    figure_of_merit = "N/A"
-    slope = "N/A"
-
+def _read_block(path, lines, cutoffs, batch, result):
+    """Collect complete energy tables inside one numbered tally record."""
+    number = lines[0].split()[1]
+    nps = parse_tally_nps(lines[0])
+    tables = []
+    item = None
+    comment = "---"
+    particle = ""
+    kind = None
+    rows = None
     try:
-        # Search for the statistical check table header
-        i = start_index
-        max_search_lines = 200  # Extended search range for tables that appear later
-        table_found = False
-
-        while i < len(content) and i < start_index + max_search_lines:
-            line = content[i].lower()
-
-            # Look for the specific table header string
-            if not table_found and "results of 10 statistical checks for the estimated answer for the tally fluctuation chart (tfc) bin of tally" in line:
-                # Verify tally number matches in the header
-                if str(tally_num) in content[i]:
-                    table_found = True
-                    # Found the correct table, now look for the "observed" row
-                    j = i
-                    while j < len(content) and j < i + 50:
-                        obs_line = content[j]
-                        # Check if line starts with "observed" after optional spaces
-                        if obs_line.lstrip().startswith("observed"):
-                            # Parse the observed line by splitting on whitespace
-                            parts = obs_line.split()
-                            # Index 0: "observed"
-                            # Index 1: behavior (e.g., "random")
-                            # Index 2: relative error value
-                            # Index 3-4: yes/no indicators
-                            # Index 5: variance of variance value
-                            # Index 6-9: more indicators
-                            # Index 10: slope value
-                            if len(parts) >= 11:
-                                relative_error = parts[2]
-                                variance_of_variance = parts[5]
-                                slope = parts[10]
-
-                            # Now look for "passed?" line to count checks
-                            k = j + 1
-                            while k < len(content) and k < j + 5:
-                                passed_line = content[k]
-                                if passed_line.lstrip().startswith("passed?"):
-                                    # Count "yes" occurrences
-                                    pass_parts = passed_line.split()
-                                    yes_count = pass_parts.count("yes")
-                                    total_checks = 10  # Standard MCNP statistical checks
-                                    checks_passed = f"{yes_count}/{total_checks}"
-                                    break
-                                k += 1
-                            break
-                        j += 1
-                    # Don't break here - continue searching for FoM
-
-            # Look for FoM line (can appear before or after the table)
-            # Line format:   fom = (histories/minute)*(f(x) signal-to-noise ratio)**2 = (1.966E+05)*( 4.088E-03)**2 = (1.966E+05)*(1.671E-05) = 3.284E+00
-            line_stripped = content[i].strip()
-            if line_stripped.startswith("fom =") and "(histories/minute)" in line_stripped:
-                # Extract the final value after the last '='
-                parts = line_stripped.split('=')
-                if len(parts) >= 4:
-                    figure_of_merit = parts[-1].strip()
-
-            i += 1
-
-    except (IndexError, ValueError) as exc:
-        # If parsing fails, return N/A values
-        logger.warning("Could not parse statistical checks for tally %s: %s", tally_num, exc)
-
-    return checks_passed, relative_error, variance_of_variance, figure_of_merit, slope
-
+        for index, line in enumerate(lines[1:], 1):
+            words = line.split()
+            if not words:
+                continue
+            first = words[0]
+            if rows is not None:
+                if first == "total":
+                    if not rows:
+                        raise ValueError("empty energy table")
+                    tables.append((item, rows, parse_tally_total(line), index))
+                    rows = None
+                    item = None
+                else:
+                    if len(words) != 3:
+                        raise ValueError("expected energy, value and relative error")
+                    rows.append(tuple(map(float, words)))
+            elif words[:2] == ["tally", "type"]:
+                kind = int(words[2])
+                if kind == 6:
+                    result.diagnostics.append(Diagnostic(path, f"Skipped tally {number} (type 6)"))
+                    return
+            elif first == "particle(s):":
+                particle = words[1]
+            elif first == "+" and not tables:
+                comment = " ".join(words[1:])
+            elif first in ("cell", "surface") and len(words) >= 2 and words[1].isdigit():
+                item = (first, words[1])
+            elif (
+                first == "energy"
+                and (len(words) == 1 or words[1] == "tally")
+                and (item is not None or not tables)
+            ):
+                rows = []
+        if rows is not None:
+            raise ValueError("energy table ended before total")
+        if not tables:
+            result.diagnostics.append(
+                Diagnostic(path, f"Tally {number}: no supported energy table")
+            )
+    except (ValueError, IndexError) as exc:
+        result.diagnostics.append(Diagnostic(path, f"Tally {number}: {exc}", True))
+    if not tables:
+        return
+    cutoff = cutoffs.get(particle, cutoffs.get(particle.removesuffix("s")))
+    if kind is None or cutoff is None:
+        result.diagnostics.append(
+            Diagnostic(path, f"Tally {number}: missing type or unknown particle {particle!r}", True)
+        )
+        return
+    multiple = len(tables) > 1 or (rows is not None and item is not None)
+    checks, rel, vov, fom, slope = parse_statistical_checks(lines, tables[0][3], number)
+    for item, data, (total, total_error), end in tables:
+        edges, values, errors = map(list, zip(*data))
+        edges.insert(0, cutoff if edges[0] > cutoff else 0)
+        values.insert(0, 0)
+        errors.insert(0, 0)
+        key = f"{path.stem}_{number}"
+        if item and (batch or multiple):
+            key += "_" + "_".join(item)
+        result.tallies[key] = Tally(
+            number,
+            kind,
+            particle,
+            edges,
+            values,
+            errors,
+            cutoff,
+            flux_norm(edges, values),
+            comment=comment,
+            checks_passed=checks,
+            relative_error=rel,
+            variance_of_variance=vov,
+            figure_of_merit=fom,
+            slope=slope,
+            nps=nps,
+            total=total,
+            total_error=total_error,
+        )
 
 
 def read_output(path: Path) -> ReadResult:
-    """Read one output, retaining completed tally blocks on a parse failure."""
+    """Scan incrementally, keeping at most one tally record in memory."""
     result = ReadResult()
+    block = []
+    recognized = batch = in_cutoffs = found_cutoff = False
+    cutoffs = DEFAULT_CUTOFFS.copy()
     try:
-        with path.open(encoding='utf-8') as source:
-            content = source.readlines()
-        batch_merged_file = any('Batch source-sum tally merge;' in line for line in content)
-
-        cutoff_dict = cutoff_func(content)      # read cut-off table from output file, if does not exist then use default values
-
-        # local variables for temporary storing of energy, flux and error from one tally
-        energy = []
-        flux = [0]
-        error = [0]
-        # josef20220202-1line
-        save_talies = None  # new variable for separate more items(cells or surfaces) in one tally
-
-
-        i = 0
-        while i < len(content):
-            line = content[i].split()
-
-            if len(line) != 0:  # skip empty lines (try to find a better solution?)
-                if '1tally' == line[0] and line[1].isdigit():
-                    tally_num = line[1]
-                    tally_nps = parse_tally_nps(content[i])
-                    line = content[i + 1].split()
-
-                    comment_loading = []
-                    if line[0] == "+":
-                        comment_loading = [line[1]]
-                        for comment in range(2, len(line)):
-                            comment_loading.append(line[comment])
-                        comment_int = 1
-                        com_loaded = " ".join(comment_loading)
-
-                    else:
-                        comment_int = 0
-                        com_loaded = "---"  # IF TALLY IS COMMENTED IN MCNP, IT WILL BE WRITTEN, OTHER WAY, ONLY "--"
-                    line = content[i + 1 + comment_int].split()
-                    tally_type = int(line[2])
-
-                    # Skip tally type 6 (heating tally) - it doesn't have energy bins structure
-                    if tally_type == 6:
-                        result.diagnostics.append(Diagnostic(path, f"Skipped tally {tally_num} (type 6)"))
-                        i += 1
-                        continue
-
-                    line = content[i + 2 + comment_int].split()
-                    tally_ptc = line[1]
-
-                    # different beginning for different tally types
-                    walking = 0
-                    maxwalking = 50
-                    # josef20220202-start
-                    while walking < maxwalking:
-                        line = content[i + walking].split()
-                        if len(line) != 0 and "energy" == line[0]:
-                            surface_or_cell = content[
-                                i + walking - 1].split()  # new variable which takes first item of found tally
-                            data_start = i + walking + 1
-                            if len(surface_or_cell) == 0:  # some tallies of mcnp version that there is extra empty line between item description and "energy"
-                                surface_or_cell = content[i + walking - 2].split()
-                            walking = maxwalking
-                        else:
-                            walking = walking + 1
-
-                    # find correct cut off for every tally
-                    for particle in cutoff_dict:
-                        if tally_ptc[-1] == "s":  # some tallies are not in plural, do not know why -> cure this difference with "s"
-                            if tally_ptc[:-1] == particle:
-                                cutoff_en = cutoff_dict[particle]
-                        elif tally_ptc == particle:
-                            cutoff_en = cutoff_dict[particle]
-
-                    i = data_start
-
-                    line = content[i].split()
-                    while line[0] != 'total':
-                        energy.append(float(line[0]))
-                        flux.append(float(line[1]))
-                        error.append(float(line[2]))
-                        i += 1
-                        line = content[i].split()
-                        last = i
-
-                    # add first energy
-                    if energy[0] > cutoff_en:
-                        energy = [cutoff_en] + energy
-                    else:
-                        energy = [0] + energy
-                        logger.debug("%s: using a zero cutoff for tally %s", path, tally_num)
-
-                    # create normalized variables for dictionary instead of rewrite original values
-                    flux_n = flux_norm(energy, flux)
-                    total, total_error = parse_tally_total(content[last])
-
-                    # Parse statistical checks (after 'total' line)
-                    stat_checks = parse_statistical_checks(content, last, tally_num)
-                    checks_passed, rel_error, vov, fom, slope_val = stat_checks
-
-                    control_next_tally_connection = content[last + 2].split() if last + 2 < len(content) else []
-                    if len(control_next_tally_connection) >= 2 and control_next_tally_connection[0] == surface_or_cell[0] and control_next_tally_connection[1].isdigit():  # second word must be digit, for point detector (tally5) there is dvo data file for one tally - collide and uncolide results, first world is the same, but second is not digit!
-                        next_tally = last + 4
-                        more_items_in_one_tally = True
-                    else:
-                        more_items_in_one_tally = False
-
-                    while more_items_in_one_tally == True:
-                        result.tallies[path.stem + '_' + str(tally_num) + "_" + str(surface_or_cell[0]) + "_" + str(surface_or_cell[1])] = Tally(
-                            tally_num=tally_num,
-                            tally_type=tally_type,
-                            particle=tally_ptc,
-                            energy=energy,
-                            flux=flux,
-                            error=error,
-                            cutoff_energy=cutoff_en,
-                            flux_normalized=flux_n,
-                            comment=com_loaded,
-                            legend_name=None,
-                            checks_passed=checks_passed,
-                            relative_error=rel_error,
-                            variance_of_variance=vov,
-                            figure_of_merit=fom,
-                            slope=slope_val,
-                            nps=tally_nps,
-                            total=total,
-                            total_error=total_error
-                        )
-
-                        energy = []
-                        flux = [0]
-                        error = [0]
-                        surface_or_cell = control_next_tally_connection
-
-                        line = content[next_tally].split()
-                        while line[0] != 'total':
-                            energy.append(float(line[0]))
-                            flux.append(float(line[1]))
-                            error.append(float(line[2]))
-                            next_tally += 1
-                            line = content[next_tally].split()
-                            last = next_tally
-
-                        if energy[0] > cutoff_en:
-                            energy = [cutoff_en] + energy
-                        else:
-                            energy = [0] + energy
-                            logger.debug("%s: using a zero cutoff for tally %s", path, tally_num)
-
-                        flux_n = flux_norm(energy, flux)
-                        total, total_error = parse_tally_total(content[last])
-
-                        control_next_tally_connection = content[last + 2].split() if last + 2 < len(content) else []
-
-                        # temporary bug fix, solve an empty list if there is not a next tally
-                        if len(control_next_tally_connection) < 2:
-                            control_next_tally_connection = ["empty", 0]
-
-                        if control_next_tally_connection[0] == surface_or_cell[0]:
-                            next_tally = last + 4
-                            save_talies = control_next_tally_connection[1]
-                            more_items_in_one_tally = True
-                        else:
-                            save_talies = control_next_tally_connection[1]
-                            more_items_in_one_tally = False
-
-                    else:
-                        if len(control_next_tally_connection) > 1 and save_talies == control_next_tally_connection[1]:
-                            result.tallies[path.stem + '_' + str(tally_num) + "_" + str(surface_or_cell[0]) + "_" + str(surface_or_cell[1])] = Tally(
-                                tally_num=tally_num,
-                                tally_type=tally_type,
-                                particle=tally_ptc,
-                                energy=energy,
-                                flux=flux,
-                                error=error,
-                                cutoff_energy=cutoff_en,
-                                flux_normalized=flux_n,
-                                comment=com_loaded,
-                                legend_name=None,
-                                checks_passed=checks_passed,
-                                relative_error=rel_error,
-                                variance_of_variance=vov,
-                                figure_of_merit=fom,
-                                slope=slope_val,
-                                nps=tally_nps,
-                                total=total,
-                                total_error=total_error
-                            )
-                        else:
-                            tally_key = path.stem + '_' + str(tally_num)
-                            if batch_merged_file and len(surface_or_cell) >= 2:
-                                tally_key += '_' + str(surface_or_cell[0]) + '_' + str(surface_or_cell[1])
-                            result.tallies[tally_key] = Tally(
-                                tally_num=tally_num,
-                                tally_type=tally_type,
-                                particle=tally_ptc,
-                                energy=energy,
-                                flux=flux,
-                                error=error,
-                                cutoff_energy=cutoff_en,
-                                flux_normalized=flux_n,
-                                comment=com_loaded,
-                                legend_name=None,
-                                checks_passed=checks_passed,
-                                relative_error=rel_error,
-                                variance_of_variance=vov,
-                                figure_of_merit=fom,
-                                slope=slope_val,
-                                nps=tally_nps,
-                                total=total,
-                                total_error=total_error
-                            )
-
-                        # josef20220202-end
-                        energy = []
-                        flux = [0]
-                        error = [0]
-            i += 1
-    except (OSError, ValueError, IndexError, UnboundLocalError) as exc:
+        with path.open("rb") as stream:
+            prefix = stream.peek(4096)[:4096]
+            if (
+                b"\x00" in prefix
+                or prefix.startswith((b"PK\x03\x04", b"\x89HDF", b"%PDF-"))
+                or b"<xdmf" in prefix.lower()
+            ):
+                return ReadResult(diagnostics=[Diagnostic(path, "Skipped unrelated file")])
+            recognized = b"mcnp" in prefix.lower()
+            for raw in stream:
+                if raw.lstrip().startswith(b"1tally"):
+                    if block:
+                        _read_block(path, block, cutoffs, batch, result)
+                    fields = raw.split(None, 2)
+                    block = []
+                    if len(fields) >= 2 and fields[0] == b"1tally" and fields[1].isdigit():
+                        recognized = True
+                        block.append(raw.decode())
+                elif block:
+                    block.append(raw.decode())
+                elif b"print table 101" in raw:
+                    in_cutoffs, found_cutoff = True, False
+                elif in_cutoffs:
+                    fields = raw.split()
+                    if len(fields) >= 4 and fields[0].isdigit():
+                        cutoffs[fields[2].decode()] = float(fields[3])
+                        found_cutoff = True
+                    elif found_cutoff:
+                        in_cutoffs = False
+                elif b"Batch source-sum tally merge;" in raw:
+                    batch = True
+            if block:
+                _read_block(path, block, cutoffs, batch, result)
+            if not recognized:
+                # An undecodable putative output is actionable even without a tally.
+                codecs.getincrementaldecoder("utf-8-sig")().decode(prefix, final=len(prefix) < 4096)
+    except (OSError, ValueError) as exc:
         result.diagnostics.append(Diagnostic(path, str(exc), is_error=True))
-        logger.debug("Could not finish reading %s", path, exc_info=True)
     if not result.tallies and not result.diagnostics:
-        result.diagnostics.append(Diagnostic(path, "No supported energy-binned tallies found"))
+        message = (
+            "No supported energy-binned tallies found" if recognized else "Skipped unrelated file"
+        )
+        result.diagnostics.append(Diagnostic(path, message))
     return result

@@ -9,11 +9,13 @@ from PySide6.QtCore import QModelIndex, QThread, Qt, Signal, Slot
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QCheckBox, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QMainWindow,
-    QMessageBox, QPushButton, QTableView, QVBoxLayout, QWidget,
+    QMessageBox, QPushButton, QTabWidget, QTableView, QVBoxLayout, QWidget,
 )
 
 from tallyplotter.application import MergeResult, TallyCollection
 from tallyplotter.io.mcnp_output import ReadResult, read_directory
+from tallyplotter.ui.qt.mesh_window import MeshTab
+from tallyplotter.ui.qt.dialog_history import DialogHistory
 from tallyplotter.ui.qt.plot_window import PlotWindow
 from tallyplotter.ui.qt.tally_model import TallyModel, TallySortModel
 from tallyplotter.ui.qt.values_window import ValuesWindow
@@ -48,7 +50,7 @@ class FileTask(QThread):
 class MainWindow(QMainWindow):
     """Load, inspect, plot, merge, and export tallies by their stable IDs."""
 
-    def __init__(self, legend_path: Path | None = None) -> None:
+    def __init__(self, legend_path: Path | None = None, *, history: DialogHistory | None = None) -> None:
         super().__init__()
         self.setWindowTitle('MCNP 2D tally plotter (Qt preview)')
         self.resize(1200, 460)
@@ -57,7 +59,7 @@ class MainWindow(QMainWindow):
         self._on_result: Callable[[object], None] | None = None
         self._task_description = ''
         self._closing = False
-        self._export_directory: Path | None = None
+        self.history = history if history is not None else DialogHistory()
 
         content = QWidget(self)
         layout = QVBoxLayout(content)
@@ -91,6 +93,8 @@ class MainWindow(QMainWindow):
         self._plot = QPushButton('Plot data', content)
         self._plot.clicked.connect(self.open_plot)
         buttons.addWidget(self._plot)
+        self._saved_config = QCheckBox('Use saved config', content)
+        buttons.addWidget(self._saved_config)
         self._export = QPushButton('Export tally to XLSX', content)
         self._export.clicked.connect(self.export_checked)
         buttons.addWidget(self._export)
@@ -108,7 +112,11 @@ class MainWindow(QMainWindow):
         self._directory = QLabel('Directory: none selected', content)
         self._directory.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self._directory)
-        self.setCentralWidget(content)
+        tabs = QTabWidget(self)
+        tabs.addTab(content, "2D tallies")
+        self.mesh_tab = MeshTab(self.history, tabs)
+        tabs.addTab(self.mesh_tab, "FMESH")
+        self.setCentralWidget(tabs)
         self.statusBar().showMessage('Select a directory with MCNP output files.')
         self._update_actions()
 
@@ -163,7 +171,7 @@ class MainWindow(QMainWindow):
     @Slot()
     def choose_directory(self) -> None:
         """Start reading the chosen directory after a successful dialog."""
-        start = self._collection.directory or Path.cwd()
+        start = self.history.directory('work', self._collection.directory)
         selected = QFileDialog.getExistingDirectory(self, 'Choose MCNP output directory', str(start))
         if selected:
             directory = Path(selected)
@@ -182,6 +190,8 @@ class MainWindow(QMainWindow):
 
     def _show_tallies(self, directory: Path, checked: tuple[str, ...], result: ReadResult) -> None:
         legend_error = self._collection.replace(directory, result)
+        if result.tallies:
+            self.history.remember("work", directory)
         self._model.reload(checked)
         self._directory.setText(f'Directory: {directory}')
         errors = sum(diagnostic.is_error for diagnostic in result.diagnostics)
@@ -221,7 +231,10 @@ class MainWindow(QMainWindow):
         """Open a separate spectrum window for the checked datasets."""
         tally_ids = self._require_checked()
         if tally_ids:
-            window = PlotWindow(self._collection.select(tally_ids), self)
+            window = PlotWindow(
+                {key: self._collection.tally(key) for key in tally_ids}, self,
+                use_saved_config=self._saved_config.isChecked(),
+            )
             window.show()
 
     @Slot()
@@ -265,7 +278,7 @@ class MainWindow(QMainWindow):
         tally_ids = self._require_checked()
         if not tally_ids:
             return
-        directory = self._export_directory or self._collection.directory or Path.cwd()
+        directory = self.history.directory('data', self._collection.directory)
         selected, _ = QFileDialog.getSaveFileName(
             self, 'Export selected tallies', str(directory / 'tallies.xlsx'), 'Excel workbook (*.xlsx)'
         )
@@ -282,7 +295,7 @@ class MainWindow(QMainWindow):
                          lambda result: self._show_export(path))
 
     def _show_export(self, path: Path) -> None:
-        self._export_directory = path.parent
+        self.history.remember("data", path.parent)
         self.statusBar().showMessage(f'Exported to {path}.')
 
     def closeEvent(self, event: QCloseEvent) -> None:

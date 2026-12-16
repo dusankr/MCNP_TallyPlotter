@@ -2,6 +2,7 @@
 """Legacy Tkinter adapters for loading output and cross-section files."""
 
 from modules import config_mod, settings_mod
+from tallyplotter.io.cross_sections import load_xs_file
 from tallyplotter.io.mcnp_output import (
     cutoff_func, file_is_hidden, flux_norm, parse_statistical_checks,
     parse_tally_nps, parse_tally_total, read_output,
@@ -103,39 +104,6 @@ def read_tally(f_path, fname):
         if diagnostic.is_error:
             config_mod.non_output.append(diagnostic.path.name)
             logging.getLogger(__name__).warning("%s: %s", diagnostic.path, diagnostic.message)
-
-
-def load_xs_file(path: pathlib.Path) -> dict:
-    """Read active curves from the existing IAEA ENDF export format."""
-    with open(path, 'r', encoding='utf-8') as source:
-        content = source.readlines()
-    curves = {}
-    index = 0
-    while index < len(content):
-        fields = content[index].split()
-        if not fields or fields[0] != 'name:':
-            index += 1
-            continue
-        name = ' '.join(fields[1:])
-        if not name:
-            raise ValueError('A cross-section curve has no name.')
-        # This export format has seven metadata lines after each active name.
-        index += 8
-        energy, values = [], []
-        while index < len(content) and content[index].strip() != '//':
-            fields = content[index].split()
-            if len(fields) < 2:
-                raise ValueError(f'Invalid data row for {name} at line {index + 1}.')
-            energy.append(float(fields[0]))
-            values.append(float(fields[1]))
-            index += 1
-        if index == len(content) or not energy:
-            raise ValueError(f'Missing data or end marker for {name}.')
-        curves[name] = [energy, values]
-        index += 1
-    if not curves:
-        raise ValueError('No active cross-section curves were found in the file.')
-    return curves
 
 
 def read_xs(name_label) -> bool:
