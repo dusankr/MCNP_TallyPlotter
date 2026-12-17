@@ -1,6 +1,8 @@
 """Defaults and validation for the shared TOML preset files."""
 
 import math
+import tomllib
+from pathlib import Path
 
 
 def default_axis_title_presets() -> dict:
@@ -60,3 +62,13 @@ def multiplier_presets(toml_data: dict) -> dict:
             raise ValueError(f'{name} must have a finite multiplier value')
         validated[name] = dict(value=value, description=entry['description'])
     return validated
+
+
+def load_multiplier_presets(path: Path) -> dict:
+    """Load the multiplier file shared by the spectrum and mesh viewers."""
+    try:
+        with path.open("rb") as source:
+            document = tomllib.load(source)
+    except FileNotFoundError:
+        document = default_multiplier_document()
+    return multiplier_presets(document)

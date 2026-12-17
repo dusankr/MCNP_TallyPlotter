@@ -113,7 +113,7 @@ class QtPreviewTests(unittest.TestCase):
             while not buttons['Plot data'].isEnabled() and time.monotonic() < deadline:
                 QTest.qWait(10)
             self.assertTrue(buttons['Plot data'].isEnabled())
-            table = window.findChild(QTableView)
+            table = window.findChild(QTableView, "spectrumTallies")
             self.assertEqual(table.model().rowCount(), 2)
             table.setCurrentIndex(table.model().index(1, 0))
             QTest.keyClick(table, Qt.Key.Key_Space)

@@ -1,24 +1,95 @@
 """Read rectilinear MCNP XDMF/HDF5 meshes and export selected slices."""
 
 import csv
+import math
 import re
 import xml.etree.ElementTree as ET
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
+from typing import NamedTuple
 
 import numpy as np
+
+# MCNP 6.3.1 Theory & User Manual, table 4.3. Keys are MCNP particle IDs (ipt).
+_PARTICLES = {
+    1: ("neutron", "N"),
+    2: ("photon", "P"),
+    3: ("electron", "E"),
+    4: ("negative muon", "|"),
+    5: ("antineutron", "Q"),
+    6: ("electron neutrino", "U"),
+    7: ("muon neutrino", "V"),
+    8: ("positron", "F"),
+    9: ("proton", "H"),
+    10: ("lambda baryon", "L"),
+    11: ("positive sigma baryon", "+"),
+    12: ("negative sigma baryon", "-"),
+    13: ("neutral xi baryon", "X"),
+    14: ("negative xi baryon", "Y"),
+    15: ("omega baryon", "O"),
+    16: ("positive muon", "!"),
+    17: ("electron antineutrino", "<"),
+    18: ("muon antineutrino", ">"),
+    19: ("antiproton", "G"),
+    20: ("positive pion", "/"),
+    21: ("neutral pion", "Z"),
+    22: ("positive kaon", "K"),
+    23: ("short kaon", "%"),
+    24: ("long kaon", "^"),
+    25: ("lambda antibaryon", "B"),
+    26: ("negative sigma antibaryon", "_"),
+    27: ("positive sigma antibaryon", "~"),
+    28: ("neutral xi antibaryon", "C"),
+    29: ("positive xi antibaryon", "W"),
+    30: ("omega antibaryon", "@"),
+    31: ("deuteron", "D"),
+    32: ("triton", "T"),
+    33: ("helion", "S"),
+    34: ("alpha particle", "A"),
+    35: ("negative pion", "*"),
+    36: ("negative kaon", "?"),
+    37: ("heavy ion", "#"),
+}
+
+
+class MeshDescription(NamedTuple):
+    """Optional catalog metadata with a tally-wide error when supplied."""
+
+    particle: str = ""
+    tally_type: str = ""
+    total_error: float | None = None
+    comment: str = ""
+    particle_number: int | None = None
+    particle_symbol: str = ""
+    tally_quantity: str = ""
+    comment_line_count: int | None = None
+    coordinate_system: str = ""
+    has_collision_binning: bool | None = None
+    has_comment_lines: bool | None = None
+    has_dose_response_function: bool | None = None
+    has_flagged_cells: bool | None = None
+    has_flagged_surfaces: bool | None = None
+    has_score_multiplier: bool | None = None
+    has_transformation: bool | None = None
+    is_isotopic_reaction_rate_tally: bool | None = None
+    multiplicative_factor: float | None = None
 
 
 @dataclass
 class Mesh:
+    """One FMESH tally and its metadata, with scores read on demand."""
+
     sidecar: Path
     source: Path
     group: str
     tally: str
     energies: dict[str, int]
     meta: dict
+    description: MeshDescription = field(default_factory=MeshDescription)
+    transformation_matrix: np.ndarray | None = None
+    time_total_index: int | None = None
 
     def energy_title(self, label: str) -> str:
         if label == "total":
@@ -35,7 +106,81 @@ class Mesh:
         return f"{self.sidecar.name} / tally {self.tally}"
 
 
-def _read_mesh_meta(hdf5_file: Path, group_path: str) -> dict:
+def _describe(group, information: dict) -> MeshDescription:
+    """Read explicit metadata and MCNP's numbered comment datasets."""
+
+    def values(name):
+        if name in group.attrs:
+            return np.asarray(group.attrs[name]).reshape(-1)
+        dataset = group.get(name)
+        if getattr(dataset, "size", None) is not None and dataset.size <= 1000:
+            return np.asarray(dataset[()]).reshape(-1)
+        return (information[name],) if name in information else ()
+
+    def text(name):
+        parts = []
+        for value in values(name):
+            if isinstance(value, bytes):
+                value = value.decode("utf-8", errors="replace")
+            if isinstance(value, (str, int, float, np.number, np.bool_)):
+                parts.extend(
+                    line.strip()
+                    for line in str(value).replace(chr(0), "").splitlines()
+                    if line.strip()
+                )
+        return "\n".join(parts)
+
+    def number(name, convert):
+        try:
+            result = convert(text(name))
+        except ValueError:
+            return None
+        return result if math.isfinite(result) else None
+
+    def flag(name):
+        return {"0": False, "false": False, "1": True, "true": True}.get(text(name).lower())
+
+    comment_keys = sorted(
+        (key for key in group if re.fullmatch(r"comment_lines_\d+", key)),
+        key=lambda key: int(key.rsplit("_", 1)[1]),
+    )
+    comment = "\n".join(filter(None, (text(key) for key in comment_keys)))
+    total = None
+    for name in ("total_relative_standard_error", "total_relative_error", "total_error"):
+        reported = number(name, float)
+        if reported is not None and reported >= 0:
+            total = reported
+            break
+    particle_number = number("particle_number", int)
+    if particle_number in _PARTICLES:
+        particle, symbol = _PARTICLES[particle_number]
+    else:
+        particle, symbol = text("particle") or text("particle_type"), ""
+    return MeshDescription(
+        particle=particle,
+        particle_number=particle_number,
+        particle_symbol=symbol,
+        tally_type=text("tally_type"),
+        tally_quantity=text("tally_quantity"),
+        total_error=total,
+        comment=comment or text("description") or text("comment"),
+        comment_line_count=number("comment_line_count", int),
+        coordinate_system=text("coordinate_system"),
+        has_collision_binning=flag("has_collision_binning"),
+        has_comment_lines=flag("has_comment_lines"),
+        has_dose_response_function=flag("has_dose_response_function"),
+        has_flagged_cells=flag("has_flagged_cells"),
+        has_flagged_surfaces=flag("has_flagged_surfaces"),
+        has_score_multiplier=flag("has_score_multiplier"),
+        has_transformation=flag("has_transformation"),
+        is_isotopic_reaction_rate_tally=flag("is_isotopic_reaction_rate_tally"),
+        multiplicative_factor=number("multiplicative_factor", float),
+    )
+
+
+def _read_mesh_meta(
+    hdf5_file: Path, group_path: str, information: dict
+) -> tuple[dict, MeshDescription, np.ndarray | None]:
     """Read grid arrays and validate dataset shapes without loading mesh values."""
     import h5py
 
@@ -61,18 +206,16 @@ def _read_mesh_meta(hdf5_file: Path, group_path: str) -> dict:
             if grid.size != length + 1 or not np.all(grid[1:] > grid[:-1]):
                 raise ValueError(f"Invalid grid_{axis} boundaries for {length} bins")
         meta["mean_shape"] = shape
-        meta["transform"] = (
-            group["transformation_matrix"][:] if "transformation_matrix" in group else None
-        )
-        transform = meta["transform"]
+        transform = group["transformation_matrix"][()] if "transformation_matrix" in group else None
         if transform is not None and (
             transform.dtype.kind not in "fiu" or not np.all(np.isfinite(transform))
         ):
             raise ValueError("Expected a finite numeric transformation matrix")
-        return meta
+        return meta, _describe(group, information), transform
 
 
-def _mesh_mismatch(ref: dict, meta: dict) -> str | None:
+def _mesh_mismatch(first: Mesh, other: Mesh) -> str | None:
+    ref, meta = first.meta, other.meta
     """Return the first difference that prevents sharing a bin selection."""
     for key in ("grid_x", "grid_y", "grid_z", "grid_energy", "grid_time"):
         if ref[key].shape != meta[key].shape or not np.allclose(
@@ -81,7 +224,9 @@ def _mesh_mismatch(ref: dict, meta: dict) -> str | None:
             return f"Grid mismatch ({key})"
     if ref["mean_shape"] != meta["mean_shape"]:
         return f"Data shape mismatch ({ref['mean_shape']} vs {meta['mean_shape']})"
-    ref_transform, transform = ref["transform"], meta["transform"]
+    if first.time_total_index != other.time_total_index:
+        return "Time-total bin mismatch"
+    ref_transform, transform = first.transformation_matrix, other.transformation_matrix
     if ref_transform is None and transform is None:
         return None
     if (
@@ -132,9 +277,12 @@ def _xdmf_energy_grid_block(
     gz: int,
     data_dims: str,
     full_dims: str,
+    *,
+    time_label: str = "0",
+    time_index: int = 0,
 ) -> str:
     """Return the XDMF XML fragment for one energy-bin sub-grid."""
-    grid_name = f"{tname}_time_0_energy_{bin_label}"
+    grid_name = f"{tname}_time_{time_label}_energy_{bin_label}"
     tpath = f"/results/mesh_tally/mesh_tally_{tally_num}"
     a_mean = (
         f"{tally_num}_tally_energy_bin_{bin_label}"
@@ -146,7 +294,7 @@ def _xdmf_energy_grid_block(
         if bin_label != "total"
         else f"{tally_num}_relative_standard_deviation_energy_total"
     )
-    start = f"{eidx} 0 0 0 0"
+    start = f"{eidx} {time_index} 0 0 0"
     count = f"1 1 {data_dims}"
 
     def attr_block(attr_name: str, dataset: str) -> str:
@@ -187,17 +335,28 @@ def _xdmf_energy_grid_block(
 
 
 def read_meshes(sidecar: Path) -> list[Mesh]:
-    """Resolve time-zero energy hyperslabs from an MCNP XDMF catalog."""
+    """Resolve time-zero energy hyperslabs and record any time-total index."""
     try:
         root = ET.parse(sidecar)
     except ET.ParseError as exc:
         raise ValueError(f"{sidecar.name}: invalid XDMF: {exc}") from exc
     catalog = {}
-    for grid in root.iter("Grid"):
-        match = re.fullmatch(r"mesh_tally_(\d+)_time_0_energy_(\d+|total)", grid.get("Name", ""))
+    grids = list(root.iter("Grid"))
+    tally_information = {
+        match[1]: {
+            item.get("Name", "").lower().replace(" ", "_"): item.get("Value", item.text or "")
+            for item in grid.findall("Information")
+        }
+        for grid in grids
+        if (match := re.fullmatch(r"mesh_tally_(\d+)", grid.get("Name", "")))
+    }
+    for grid in grids:
+        match = re.fullmatch(
+            r"mesh_tally_(\d+)_time_(0|total)_energy_(\d+|total)", grid.get("Name", "")
+        )
         if not match:
             continue
-        tally, label = match.groups()
+        tally, time_label, label = match.groups()
         refs = {}
         for attr in grid.findall("Attribute"):
             for ref in attr.iter("DataItem"):
@@ -214,7 +373,7 @@ def read_meshes(sidecar: Path) -> list[Mesh]:
                     numbers = list(map(int, (slab.text or "").split()))
                     if (
                         len(numbers) != 15
-                        or numbers[1:5] != [0] * 4
+                        or numbers[2:5] != [0] * 3
                         or numbers[5:10] != [1] * 5
                         or numbers[10:12] != [1, 1]
                     ):
@@ -223,11 +382,12 @@ def read_meshes(sidecar: Path) -> list[Mesh]:
                         (sidecar.parent / filename).resolve(),
                         "/" + str(PurePosixPath(dataset).parent),
                         numbers[0],
+                        numbers[1],
                         numbers[12:],
                     )
         if "mean" not in refs or refs.get("relative_standard_error") != refs["mean"]:
             raise ValueError(f"Missing or inconsistent mean/error references in {grid.get('Name')}")
-        source, group, index, shape = refs["mean"]
+        source, group, index, time_index, shape = refs["mean"]
         geometry = grid.find("Geometry")
         topology = grid.find("Topology")
         if (
@@ -249,28 +409,99 @@ def read_meshes(sidecar: Path) -> list[Mesh]:
             )
         if tally not in catalog:
             try:
-                meta = _read_mesh_meta(source, group)
+                information = {
+                    item.get("Name", "").lower().replace(" ", "_"): item.get(
+                        "Value", item.text or ""
+                    )
+                    for item in grid.findall("Information")
+                }
+                information.update(tally_information.get(tally, {}))
+                meta, description, transform = _read_mesh_meta(source, group, information)
             except (KeyError, OSError) as exc:
                 raise ValueError(f"{source}: {group}: {exc}") from exc
-            catalog[tally] = Mesh(sidecar, source, group, tally, {}, meta)
+            catalog[tally] = Mesh(sidecar, source, group, tally, {}, meta, description, transform)
         mesh = catalog[tally]
         if (
             (source, group) != (mesh.source, mesh.group)
             or index not in range(mesh.meta["mean_shape"][0])
+            or time_index not in range(mesh.meta["mean_shape"][1])
             or tuple(shape) != mesh.meta["mean_shape"][2:]
-            or label in mesh.energies
-            or index in mesh.energies.values()
         ):
-            raise ValueError(f"Inconsistent energy selection in {grid.get('Name')}")
-        mesh.energies[label] = index
-    if not catalog:
+            raise ValueError(f"Inconsistent hyperslab in {grid.get('Name')}")
+        if time_label == "total":
+            if time_index == 0 or mesh.time_total_index not in (None, time_index):
+                raise ValueError(f"Inconsistent time-total index in {grid.get('Name')}")
+            mesh.time_total_index = time_index
+        else:
+            if time_index != 0 or label in mesh.energies or index in mesh.energies.values():
+                raise ValueError(f"Inconsistent energy selection in {grid.get('Name')}")
+            mesh.energies[label] = index
+    meshes = [mesh for mesh in catalog.values() if mesh.energies]
+    if not meshes:
         raise ValueError(f"{sidecar.name}: no supported time-zero energy grids")
-    return list(catalog.values())
+    return meshes
 
 
 def mismatch(first: Mesh, other: Mesh) -> str | None:
-    return _mesh_mismatch(first.meta, other.meta) or (
+    return _mesh_mismatch(first, other) or (
         "Energy label mismatch" if first.energies != other.energies else None
+    )
+
+
+@dataclass(frozen=True)
+class MeshSummary:
+    """Unweighted bin statistics with uncertainty estimated as if bins were independent."""
+
+    bin_count: int
+    summed_value: float
+    mean_value: float
+    sum_standard_error: float | None
+    mean_standard_error: float | None
+    relative_error: float | None
+
+
+def calculate_mesh_summary(mesh: Mesh) -> MeshSummary:
+    """Summarize all individual bins without counting redundant XDMF total bins."""
+    import h5py
+
+    energy_count, time_count, z_count, ny, nx = mesh.meta["mean_shape"]
+    energy_total = mesh.energies.get("total") if energy_count > 1 else None
+    summed = sigma = 0.0
+    count = 0
+    uncertainty_available = True
+    with h5py.File(mesh.source, "r") as source:
+        group = source[mesh.group]
+        means, errors = group["mean"], group["relative_standard_error"]
+        for energy in range(energy_count):
+            if energy == energy_total:
+                continue
+            for time in range(time_count):
+                if time == mesh.time_total_index:
+                    continue
+                for z in range(z_count):
+                    values = means[energy, time, z].astype(float)
+                    if not np.isfinite(values).all():
+                        raise ValueError("Mesh summary requires finite tally values")
+                    summed += float(values.sum())
+                    count += ny * nx
+                    relative = errors[energy, time, z].astype(float)
+                    if not np.isfinite(relative).all() or (relative < 0).any():
+                        uncertainty_available = False
+                    else:
+                        sigma = math.hypot(
+                            sigma, float(np.hypot.reduce(values * relative, axis=None))
+                        )
+
+    if count == 0 or not math.isfinite(summed):
+        raise ValueError("Could not calculate a finite mesh summary")
+    uncertainty_available = uncertainty_available and math.isfinite(sigma)
+    return MeshSummary(
+        count,
+        summed,
+        summed / count,
+        sigma if uncertainty_available else None,
+        sigma / count if uncertainty_available else None,
+        sigma / abs(summed) if uncertainty_available and summed != 0 else None,
     )
 
 
@@ -431,8 +662,8 @@ def merge_meshes(path: Path, meshes: list[Mesh]) -> Path:
             group = target.create_group(f"/results/mesh_tally/mesh_tally_{first.tally}")
             for key in ("grid_x", "grid_y", "grid_z", "grid_time", "grid_energy"):
                 group[key] = meta[key]
-            if meta["transform"] is not None:
-                group["transformation_matrix"] = meta["transform"]
+            if first.transformation_matrix is not None:
+                group["transformation_matrix"] = first.transformation_matrix
             means = group.create_dataset("mean", shape, dtype="f8")
             errors = group.create_dataset("relative_standard_error", shape, dtype="f8")
             for key in np.ndindex(shape[:3]):
@@ -448,6 +679,9 @@ def merge_meshes(path: Path, meshes: list[Mesh]) -> Path:
                 )
         gx, gy, gz = (len(meta["grid_" + a]) for a in "xyz")
         name = "mesh_tally_" + first.tally
+        time_grids = [("0", 0)]
+        if first.time_total_index is not None:
+            time_grids.append(("total", first.time_total_index))
         blocks = [
             _xdmf_energy_grid_block(
                 name,
@@ -461,7 +695,10 @@ def merge_meshes(path: Path, meshes: list[Mesh]) -> Path:
                 gz,
                 " ".join(map(str, shape[2:])),
                 " ".join(map(str, shape)),
+                time_label=time_label,
+                time_index=time_index,
             )
+            for time_label, time_index in time_grids
             for label, index in first.energies.items()
         ]
         with path.open("x", encoding="utf-8") as stream:

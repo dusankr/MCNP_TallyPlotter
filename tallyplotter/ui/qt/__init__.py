@@ -20,5 +20,6 @@ def run() -> int:
 
     application = QApplication([])
     window = MainWindow()
-    window.show()
-    return application.exec()
+    with window.activity.capture():
+        window.show()
+        return application.exec()

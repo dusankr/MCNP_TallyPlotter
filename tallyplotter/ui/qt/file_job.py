@@ -8,16 +8,22 @@ from PySide6.QtWidgets import QDialog, QLabel, QProgressBar, QVBoxLayout
 
 
 class _Job(QThread):
-    def __init__(self, operation):
+    def __init__(self, operation, description: str):
         super().__init__()
         self.operation = operation
+        self.description = description
         self.result = self.error = None
 
     def run(self):
+        logger = logging.getLogger(__name__)
+        logger.info("%s", self.description)
         try:
             self.result = self.operation()
+        except (OSError, ValueError, ImportError) as exc:
+            logger.warning("%s: %s", self.description, exc)
+            self.error = exc
         except Exception as exc:
-            logging.getLogger(__name__).exception("File operation failed")
+            logger.exception("%s failed", self.description)
             self.error = exc
 
 
@@ -37,7 +43,7 @@ def file_job(parent, description: str, operation: Callable):
     progress = QProgressBar()
     progress.setRange(0, 0)
     layout.addWidget(progress)
-    job = _Job(operation)
+    job = _Job(operation, description)
     job.finished.connect(dialog.accept)
     job.start()
     dialog.exec()

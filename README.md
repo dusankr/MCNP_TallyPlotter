@@ -62,19 +62,40 @@ The main window opens on **2D tallies**. Its directory scan recognizes text
 outputs regardless of filename extension and skips common binary formats. The
 Qt dialogs remember successful destinations across restarts. Spectrum and mesh
 figures share a figure folder, and CSV and XLSX share a data-export folder.
-Browsing history is independent of **Use saved config**.
+Browsing history is independent of **Use saved config**. The **Activity** panel
+at the bottom of the main window shows recent progress, skipped files and
+tallies, warnings, and save locations. **Copy** copies the selected text or the
+full activity log. The panel keeps the latest 1,000 lines during the session.
 
-On **FMESH**, choose **Add XDMF files** and select one or more mesh tallies.
-The catalog resolves HDF5 paths relative to each XDMF file. **Plot selected**
+On **FMESH**, choose **Add XDMF files** and check the mesh tallies to use.
+The catalog shows spatial, energy, and time bin counts and whether XDMF
+references an energy-total array. That array contains one value per mesh cell.
+A separate reported error appears when the file supplies a tally-wide error.
+The catalog also shows the particle, tally type, quantity, and description. The Particle column shows the MCNP particle name and
+symbol, with its numeric ID in the tooltip.
+Hover over the filename to see the XDMF and HDF5 paths. **Plot selected**
 opens a viewer for each compatible group. Pick a dataset, energy and plane,
-then use **Apply**. Plots display mesh-local coordinates at time index zero.
+then use **Apply**. Plots use mesh-local coordinates in centimeters at time
+index zero. Figure dimensions use centimeters, and resolution uses pixels
+per centimeter.
 Select a cell or the zero plane. When zero is a shared boundary, the viewer
 averages the two neighbors and propagates independent spatial uncertainties.
-The multiplier defaults to 1 and applies to mean values.
+The multiplier defaults to 1 and applies to mean values. FMESH and 2D plots
+load the same multiplier presets from `multipliers.toml`.
 
-Choose **Line profiles** for horizontal and vertical cuts. **Plot settings**
-controls the cut positions, scales, colormaps and limits. **Save displayed
-figure** exports the current view. **Export slice CSV** writes the selected
+Choose **Mean values** or **Relative errors** to view each quantity in its own
+tab. The settings pane on the right has **Configuration** for the dataset,
+slice, multiplier, and export options. **Plot settings** groups the color
+limits, scales, colormaps, heatmap layout, and line profile settings. **Apply**,
+figure saving, and exports are below both tabs. Figure exports use the active
+plot quantity.
+
+**Calculate mesh summary** reads the selected mesh's cells on demand across
+energy and time, skipping any redundant total bins identified by XDMF.
+It reports the sum and unweighted arithmetic mean of the stored bin values.
+The standard error estimate combines absolute bin errors in quadrature,
+assuming independent bins. The plot multiplier only affects the viewer and
+its exports. **Export slice CSV** writes the selected
 plane for all energies. **Export batch CSV** writes one CSV per selected mesh. A derived energy total has a blank relative uncertainty
 when the source has no stored total. **Export batch figures** saves each
 selected dataset independently using the viewer controls. Bulk energy plots

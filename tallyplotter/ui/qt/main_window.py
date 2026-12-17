@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 
 from tallyplotter.application import MergeResult, TallyCollection
 from tallyplotter.io.mcnp_output import ReadResult, read_directory
+from tallyplotter.ui.qt.activity import ActivityPanel
 from tallyplotter.ui.qt.mesh_window import MeshTab
 from tallyplotter.ui.qt.dialog_history import DialogHistory
 from tallyplotter.ui.qt.plot_window import PlotWindow
@@ -53,7 +54,7 @@ class MainWindow(QMainWindow):
     def __init__(self, legend_path: Path | None = None, *, history: DialogHistory | None = None) -> None:
         super().__init__()
         self.setWindowTitle('MCNP 2D tally plotter (Qt preview)')
-        self.resize(1200, 460)
+        self.resize(1200, 560)
         self._collection = TallyCollection(legend_path)
         self._task: FileTask | None = None
         self._on_result: Callable[[object], None] | None = None
@@ -68,6 +69,7 @@ class MainWindow(QMainWindow):
         self._sorted = TallySortModel(self)
         self._sorted.setSourceModel(self._model)
         self._table = QTableView(content)
+        self._table.setObjectName("spectrumTallies")
         self._table.setModel(self._sorted)
         self._table.setAlternatingRowColors(True)
         self._table.setSortingEnabled(True)
@@ -117,6 +119,9 @@ class MainWindow(QMainWindow):
         self.mesh_tab = MeshTab(self.history, tabs)
         tabs.addTab(self.mesh_tab, "FMESH")
         self.setCentralWidget(tabs)
+        self.activity = ActivityPanel(self)
+        self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.activity)
+        self.resizeDocks([self.activity], [130], Qt.Orientation.Vertical)
         self.statusBar().showMessage('Select a directory with MCNP output files.')
         self._update_actions()
 
@@ -146,6 +151,7 @@ class MainWindow(QMainWindow):
         self._task.finished.connect(self._task.deleteLater)
         self._update_actions()
         self.statusBar().showMessage(description)
+        logger.info("%s", description)
         self._task.start()
 
     @Slot(object)
@@ -156,6 +162,7 @@ class MainWindow(QMainWindow):
     @Slot(str)
     def _show_error(self, message: str) -> None:
         if not self._closing:
+            logger.error("%s: %s", self._task_description, message)
             self.statusBar().showMessage(message)
             QMessageBox.warning(self, self._task_description, message)
 
@@ -202,6 +209,7 @@ class MainWindow(QMainWindow):
         if errors:
             summary += f' ({errors} files could not be read completely)'
         self.statusBar().showMessage(summary)
+        logger.info("%s: %s", directory, summary)
         if not result.tallies:
             QMessageBox.warning(self, 'No tallies loaded', summary)
         if legend_error:
@@ -262,8 +270,13 @@ class MainWindow(QMainWindow):
             details.append(f'{result.unmatched} tallies had no compatible partner.')
         if result.previously_merged:
             details.append(f'{result.previously_merged} previous merged results were excluded.')
+        for detail in details:
+            logger.info("%s", detail)
+        for failure in result.failures:
+            logger.warning("%s", failure)
         details.extend(result.failures)
         if result.path is None:
+            logger.warning("No tallies merged.")
             self.statusBar().showMessage('No tallies merged.')
             QMessageBox.warning(self, 'No tallies merged',
                                 '\n'.join(details) or 'No compatible group was found.')
@@ -291,16 +304,18 @@ class MainWindow(QMainWindow):
                 self, 'Replace workbook?', f'{path} already exists. Replace it?',
             ) != QMessageBox.StandardButton.Yes:
                 return
-        self._start_task(f'Exporting {path.name}', partial(self._collection.export, path, tally_ids),
+        self._start_task(f'Exporting {len(tally_ids)} tallies to {path}', partial(self._collection.export, path, tally_ids),
                          lambda result: self._show_export(path))
 
     def _show_export(self, path: Path) -> None:
         self.history.remember("data", path.parent)
         self.statusBar().showMessage(f'Exported to {path}.')
+        logger.info("Exported selected tallies to %s", path)
 
     def closeEvent(self, event: QCloseEvent) -> None:
         if self._task is not None:
             self._closing = True
+            logger.info("Waiting for file operation before closing: %s", self._task_description)
             self.statusBar().showMessage('Waiting for the file operation to finish.')
             event.ignore()
         else:

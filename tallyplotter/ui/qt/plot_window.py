@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 from copy import deepcopy
+import logging
 from pathlib import Path
 import tempfile
 import tomllib
@@ -22,11 +23,15 @@ from tallyplotter.io.cross_sections import identify_library, read_library, selec
 from tallyplotter.ui.qt.file_job import file_job
 from tallyplotter.io.plot_settings import default_plot_settings, load_settings, parse_settings, save_settings
 from tallyplotter.io.presets import (
-    axis_title_presets, default_axis_title_presets, default_multiplier_document, multiplier_presets,
+    axis_title_presets, default_axis_title_presets, default_multiplier_document,
+    load_multiplier_presets, multiplier_presets,
 )
 from tallyplotter.plotting.spectrum import prepare_spectra, render_spectra
 from tallyplotter.ui.qt.dialog_history import DialogHistory
 from tallyplotter.ui.qt.plot_controls import PlotControls
+
+
+logger = logging.getLogger(__name__)
 
 
 class PlotToolbar(NavigationToolbar2QT):
@@ -176,11 +181,12 @@ class PlotWindow(QMainWindow):
             )
             self._set_tallies_reference(settings)
             titles = self._presets(self.title_path, default_axis_title_presets, axis_title_presets)
-            multipliers = self._presets(self.multiplier_path, default_multiplier_document, multiplier_presets)
+            multipliers = load_multiplier_presets(self.multiplier_path)
             xs, xs_warning = {}, ""
             if settings['xs_switch']:
                 try:
-                    xs = file_job(self, "Loading cross sections", lambda: selected_curves(
+                    xs = file_job(self, f"Loading cross sections from {settings['xs_dir_path']}",
+                                  lambda: selected_curves(
                         read_library(settings['xs_dir_path'], settings['xs_format']), settings['xs_reactions']))
                 except ValueError as exc:
                     settings['xs_switch'] = False
@@ -196,11 +202,14 @@ class PlotWindow(QMainWindow):
                 self.controls.show_settings(self.settings, previous_titles, previous_multipliers)
                 raise
         except (OSError, ValueError, TypeError) as exc:
+            logger.warning("Could not load plot settings from %s: %s", self.config_path, exc)
             self.statusBar().showMessage(f'Could not load plot settings: {exc}')
             return False
         self.cross_sections = xs
         self._curve_factors = settings['curve_multipliers'].copy()
         self._draw(settings, spectra)
+        if use_saved:
+            logger.info("Reloaded plot settings and presets from %s", self.config_path.parent)
         if xs_warning:
             self.statusBar().showMessage(xs_warning)
         return True
@@ -255,8 +264,10 @@ class PlotWindow(QMainWindow):
             prepare_spectra(self.tallies, settings)
             save_settings(self.config_path, settings)
         except (OSError, ValueError) as exc:
+            logger.warning("Could not save %s: %s", self.config_path, exc)
             QMessageBox.warning(self, 'Could not save settings', str(exc))
         else:
+            logger.info("Saved plot settings to %s", self.config_path)
             self.statusBar().showMessage(f'Saved {self.config_path.name}.')
 
     def _choose_xs(self):
@@ -272,7 +283,8 @@ class PlotWindow(QMainWindow):
             kind = selected_filter.split()[0] if selected_filter else "IAEA"
             if kind == "Auto":
                 kind = identify_library(path)
-            curves = file_job(self, "Reading cross sections", lambda: read_library(path, kind))
+            curves = file_job(self, f"Reading {kind} cross sections from {path}",
+                              lambda: read_library(path, kind))
             names = []
             if kind != "IAEA":
                 dialog = QDialog(self)
@@ -300,6 +312,7 @@ class PlotWindow(QMainWindow):
         self.cross_sections = curves
         self.history.remember('xs', path.parent)
         self.settings.update(xs_dir_path=path, xs_format=kind, xs_reactions=names)
+        logger.info("Loaded %s cross-section curves from %s", len(curves), path)
         checkbox = self.controls.fields['xs_switch']
         if checkbox.isChecked():
             self._auto_replot()
@@ -387,6 +400,7 @@ class PlotWindow(QMainWindow):
                 QMessageBox.warning(self, 'Could not save settings', str(exc))
                 initial = content
                 continue
+            logger.info("Saved %s", path)
             if path == self.config_path:
                 self.reload_settings()
             else:
@@ -421,8 +435,10 @@ class PlotWindow(QMainWindow):
                                         settings['fig_y_dimension'] / 2.54, forward=False)
             self.figure.savefig(path, dpi=settings['fig_dpi'], bbox_inches='tight')
         except (OSError, ValueError, RuntimeError) as exc:
+            logger.warning("Could not save figure to %s: %s", path, exc)
             QMessageBox.warning(self, 'Could not save figure', str(exc))
         else:
+            logger.info("Saved spectrum figure to %s", path)
             self.history.remember('figure', path.parent)
             settings['export_dir_path'] = path.parent
             settings['fig_format'] = path.suffix[1:].lower()

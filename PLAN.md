@@ -91,12 +91,17 @@ The Windows manual checks in step 5 remain open.
 - In a separate rendering test, supply a headless Matplotlib figure and compare spectrum and ratio curve data with expected values.
 - Use Qt interaction tests for sorting and selecting the intended tally, saving a legend edit, and applying pending changes with manual Replot.
 
-### Activity panel follow-up
+### Activity panel
 
-- Add a collapsible, scrollable, read-only panel with bounded retention and Clear and Copy controls.
-- Route Python logging and worker progress into the panel using queued Qt signals. Include timestamps, severity, and useful file and tally context.
-- Report loading summaries, skipped tallies, parse failures, merges, config reloads, and saves. Keep actionable dialogs for errors that require user attention.
-- Verify responsive loading and clean worker shutdown.
+**Implemented in the Qt preview.** The main window shows the latest 1,000
+lines of timestamped progress, diagnostics, and output paths at the bottom. Both tabs and
+their plot windows contribute to the log. Qt queues worker messages to the UI
+thread. Clear and Copy are available in the panel, and actionable dialogs
+remain available during the triggering workflow.
+
+All 133 tests passed on Windows. Automated checks also exercised plot-panel
+scrolling, rectangle zoom and Home, dialog ownership, and save and editor
+cancellation using Qt's widget dialogs on the native Windows platform.
 
 ## Phase 3 — Parser reliability and format expansion
 
@@ -134,6 +139,15 @@ The Windows manual checks in step 5 remain open.
 - Load requested data slices where the file layout permits, avoiding unnecessary full-runtape reads.
 - Integrate a dedicated mesh plot window using the shared settings, activity reporting, and save-dialog conventions.
 - Agree on initial geometry, slicing, energy selection, and color-scale controls after reviewing the supplied code. Document this contract before implementation.
+
+The preview now shows FMESH metadata and checkboxes in the catalog. Separate
+mean and relative-error tabs have independent color limits, scales, and
+colormaps. The viewer shares 2D multiplier presets and uses centimeters for
+spatial controls and figure dimensions. The tally model retains the MCNP
+HDF5 attributes and raw transformation data. The viewer groups options in
+Configuration and Plot settings tabs, and can calculate a mesh-wide bin
+summary on demand. A future viewer tab can cover 3D
+visualization once representative files and display requirements are available.
 
 MCTAL and fmesh can proceed independently once the shared boundaries are established.
 

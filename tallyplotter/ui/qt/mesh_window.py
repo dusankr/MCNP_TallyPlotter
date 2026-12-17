@@ -1,5 +1,6 @@
 """Qt mesh catalog and slice viewer."""
 
+import logging
 import math
 from dataclasses import replace
 from datetime import datetime
@@ -7,7 +8,6 @@ from functools import partial
 from itertools import pairwise
 from pathlib import Path
 
-from matplotlib import colormaps
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
 from matplotlib.figure import Figure
 from PySide6.QtCore import Qt
@@ -15,26 +15,29 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
     QComboBox,
-    QDialog,
-    QDialogButtonBox,
     QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
+    QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QListWidget,
     QMainWindow,
     QMessageBox,
     QPushButton,
     QScrollArea,
     QSpinBox,
     QSplitter,
+    QTableWidget,
+    QTableWidgetItem,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from tallyplotter.io.mesh import (
+    Mesh,
+    calculate_mesh_summary,
     export_csv,
     export_csv_batch,
     merge_meshes,
@@ -42,8 +45,27 @@ from tallyplotter.io.mesh import (
     read_meshes,
     read_slice,
 )
+from tallyplotter.io.presets import load_multiplier_presets
 from tallyplotter.plotting.mesh import MeshStyle, draw_mesh, export_figures
 from tallyplotter.ui.qt.file_job import file_job
+
+logger = logging.getLogger(__name__)
+
+COLORMAPS = (
+    "viridis",
+    "plasma",
+    "inferno",
+    "magma",
+    "cividis",
+    "turbo",
+    "jet",
+    "gray",
+    "hot",
+    "coolwarm",
+    "RdBu",
+    "Spectral",
+)
+CM_PER_INCH = 2.54
 
 
 def _button(layout, label, slot):
@@ -63,8 +85,11 @@ def _catalog(paths):
     found, errors = [], []
     for path in paths:
         try:
-            found.extend(read_meshes(path))
+            meshes = read_meshes(path)
+            found.extend(meshes)
+            logger.info("%s: loaded %s mesh tallies", path, len(meshes))
         except (ValueError, OSError) as exc:
+            logger.warning("%s: %s", path, exc)
             errors.append(f"{path.name}: {exc}")
     return found, errors
 
@@ -75,24 +100,115 @@ class MeshTab(QWidget):
     def __init__(self, history, parent):
         super().__init__(parent)
         self.history = history
-        self.meshes = []
+        self.meshes: list[Mesh] = []
         layout = QVBoxLayout(self)
-        self.list = QListWidget()
-        self.list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        layout.addWidget(self.list)
+        columns = (
+            "Plot",
+            "File",
+            "Tally",
+            "X bins",
+            "Y bins",
+            "Z bins",
+            "Energy bins",
+            "Time bins",
+            "Energy total",
+            "Reported error",
+            "Particle",
+            "Tally type",
+            "Tally quantity",
+            "Description",
+        )
+        self.table = QTableWidget(0, len(columns), self)
+        self.table.setHorizontalHeaderLabels(columns)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setAlternatingRowColors(True)
+        self.table.setSortingEnabled(True)
+        self.table.sortItems(1, Qt.SortOrder.AscendingOrder)
+        self.table.setColumnWidth(0, 52)
+        self.table.setColumnWidth(1, 155)
+        self.table.setColumnWidth(12, 190)
+        self.table.setColumnWidth(13, 240)
+        layout.addWidget(self.table)
         bar = QHBoxLayout()
         layout.addLayout(bar)
         _button(bar, "Add XDMF files…", self.choose_files)
-        _button(bar, "Select all", self.list.selectAll)
+        _button(bar, "Check / uncheck all meshes", self.toggle_all)
         _button(bar, "Plot selected", self.plot)
         _button(bar, "Merge selected…", self.merge)
         _button(bar, "Clear catalog", self.clear)
         bar.addStretch()
-        self.list.itemDoubleClicked.connect(self.plot)
 
     def clear(self):
         self.meshes.clear()
-        self.list.clear()
+        self.table.setRowCount(0)
+
+    def toggle_all(self) -> None:
+        """Toggle all mesh checkboxes, including rows moved by sorting."""
+        items = [self.table.item(row, 0) for row in range(self.table.rowCount())]
+        checked = Qt.CheckState.Checked
+        state = (
+            Qt.CheckState.Unchecked
+            if all(item.checkState() == checked for item in items)
+            else checked
+        )
+        for item in items:
+            item.setCheckState(state)
+
+    def _add_row(self, mesh: Mesh) -> None:
+        row = self.table.rowCount()
+        self.table.insertRow(row)
+        checkbox = QTableWidgetItem()
+        checkbox.setFlags(
+            Qt.ItemFlag.ItemIsEnabled
+            | Qt.ItemFlag.ItemIsSelectable
+            | Qt.ItemFlag.ItemIsUserCheckable
+        )
+        checkbox.setCheckState(Qt.CheckState.Unchecked)
+        checkbox.setData(Qt.ItemDataRole.UserRole, (mesh.sidecar, mesh.tally))
+        self.table.setItem(row, 0, checkbox)
+        _, time_bins, z_bins, y_bins, x_bins = mesh.meta["mean_shape"]
+        desc = mesh.description
+        particle = desc.particle
+        if desc.particle_symbol:
+            particle = f"{particle} ({desc.particle_symbol})"
+        elif not particle and desc.particle_number is not None:
+            particle = f"ID {desc.particle_number}"
+        has_total = "total" in mesh.energies
+        fields = (
+            mesh.sidecar.name,
+            int(mesh.tally),
+            x_bins,
+            y_bins,
+            z_bins,
+            len(mesh.energies) - int(has_total),
+            time_bins,
+            "Yes" if has_total else "—",
+            desc.total_error,
+            particle,
+            desc.tally_type,
+            desc.tally_quantity,
+            " ".join(desc.comment.splitlines()),
+        )
+        for column, value in enumerate(fields, 1):
+            item = QTableWidgetItem()
+            item.setData(
+                Qt.ItemDataRole.DisplayRole, value if value is not None and value != "" else "—"
+            )
+            if column == 1:
+                item.setToolTip(f"{mesh.sidecar}\n{mesh.source}")
+            elif column == 8:
+                item.setToolTip("An energy-total array contains one value per mesh cell.")
+            elif column == 9:
+                item.setToolTip(
+                    "Tally-wide error explicitly reported in the source, when available."
+                )
+            elif column == 10 and desc.particle_number is not None:
+                item.setToolTip(f"{particle} · MCNP particle number {desc.particle_number}")
+            elif column == 12:
+                item.setToolTip(desc.tally_quantity)
+            elif column == 13:
+                item.setToolTip(desc.comment)
+            self.table.setItem(row, column, item)
 
     def add_files(self, paths):
         try:
@@ -101,15 +217,17 @@ class MeshTab(QWidget):
             QMessageBox.warning(self, "Mesh catalogs", str(exc))
             return
         known = {(m.sidecar, m.tally) for m in self.meshes}
-        for mesh in found:
-            if (mesh.sidecar, mesh.tally) not in known:
-                self.meshes.append(mesh)
-                self.list.addItem(f"{mesh.label}    {mesh.source}")
-                known.add((mesh.sidecar, mesh.tally))
+        self.table.setSortingEnabled(False)
+        try:
+            for mesh in found:
+                if (mesh.sidecar, mesh.tally) not in known:
+                    self.meshes.append(mesh)
+                    self._add_row(mesh)
+                    known.add((mesh.sidecar, mesh.tally))
+        finally:
+            self.table.setSortingEnabled(True)
         if found:
             self.history.remember("mesh", found[-1].sidecar.parent)
-            if not self.list.selectedItems():
-                self.list.setCurrentRow(0)
         if errors:
             QMessageBox.warning(self, "Skipped mesh files", "\n".join(errors))
 
@@ -123,16 +241,18 @@ class MeshTab(QWidget):
         if names:
             self.add_files([Path(n).resolve() for n in names])
 
-    def selected(self):
-        return [
-            self.meshes[row.row()]
-            for row in sorted(self.list.selectedIndexes(), key=lambda i: i.row())
-        ]
+    def selected(self) -> list[Mesh]:
+        checked = set()
+        for row in range(self.table.rowCount()):
+            item = self.table.item(row, 0)
+            if item.checkState() == Qt.CheckState.Checked:
+                checked.add(tuple(item.data(Qt.ItemDataRole.UserRole)))
+        return [mesh for mesh in self.meshes if (mesh.sidecar, mesh.tally) in checked]
 
     def plot(self, *_):
         selected = self.selected()
         if not selected:
-            QMessageBox.information(self, "Plot meshes", "Select at least one mesh tally.")
+            QMessageBox.information(self, "Plot meshes", "Check at least one mesh tally.")
             return
         groups, by_id, skipped = [], {}, []
         for mesh in selected:
@@ -151,6 +271,8 @@ class MeshTab(QWidget):
             for tally in by_id:
                 if (path, tally) not in available:
                     skipped.append(f"{path.name}: tally {tally} is absent")
+        for reason in skipped:
+            logger.warning("%s", reason)
         if skipped:
             QMessageBox.information(self, "Incompatible mesh selections", "\n".join(skipped))
         for group in groups:
@@ -161,7 +283,7 @@ class MeshTab(QWidget):
     def merge(self):
         meshes = self.selected()
         if len(meshes) < 2:
-            QMessageBox.information(self, "Merge meshes", "Select at least two mesh tallies.")
+            QMessageBox.information(self, "Merge meshes", "Check at least two mesh tallies.")
             return
         directory = self.history.directory("mesh_merge", meshes[0].sidecar.parent)
         name, _ = QFileDialog.getSaveFileName(
@@ -172,10 +294,15 @@ class MeshTab(QWidget):
             if path.suffix.lower() != ".xdmf":
                 path = Path(str(path) + ".xdmf")
             try:
-                file_job(self, "Merging mesh tallies", partial(merge_meshes, path, meshes))
+                file_job(
+                    self,
+                    f"Merging {len(meshes)} mesh tallies to {path}",
+                    partial(merge_meshes, path, meshes),
+                )
             except ValueError as exc:
                 QMessageBox.warning(self, "Merge meshes", str(exc))
                 return
+            logger.info("Saved merged mesh pair to %s and %s", path, path.with_suffix(".r.h5"))
             self.history.remember("mesh_merge", path.parent)
             self.add_files([path])
 
@@ -192,26 +319,39 @@ class MeshToolbar(NavigationToolbar2QT):
 class MeshWindow(QMainWindow):
     """Preview and export compatible datasets using one shared slice selection."""
 
-    def __init__(self, meshes, history, parent):
+    def __init__(self, meshes, history, parent, *, multiplier_path: Path | None = None):
         super().__init__(parent, Qt.WindowType.Window)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setWindowTitle("FMESH slice viewer")
         self.resize(1150, 720)
         self.meshes, self.history, self.style = meshes, history, MeshStyle()
         self._display_profiles = False
-        self.figure = Figure(layout="constrained")
-        self.canvas = FigureCanvasQTAgg(self.figure)
+        self._views = []
+        self._rendered_tabs = set()
+        self._pages = []
         split = QSplitter()
-        chart = QWidget()
-        layout = QVBoxLayout(chart)
-        layout.addWidget(self.canvas, 1)
-        self.toolbar = MeshToolbar(self.canvas, self)
-        layout.addWidget(self.toolbar)
-        split.addWidget(chart)
+        self.plot_tabs = QTabWidget()
+        for title in ("Mean values", "Relative errors"):
+            chart = QWidget()
+            layout = QVBoxLayout(chart)
+            canvas = FigureCanvasQTAgg(Figure(layout="constrained"))
+            toolbar = MeshToolbar(canvas, self)
+            layout.addWidget(canvas, 1)
+            layout.addWidget(toolbar)
+            self.plot_tabs.addTab(chart, title)
+            self._pages.append((canvas, toolbar))
+        self.plot_tabs.currentChanged.connect(self._render_tab)
+        split.addWidget(self.plot_tabs)
         controls = QWidget()
         side = QVBoxLayout(controls)
-        form = QFormLayout()
-        side.addLayout(form)
+        self.settings_tabs = QTabWidget(controls)
+        side.addWidget(self.settings_tabs, 1)
+        configuration = QWidget()
+        config = QVBoxLayout(configuration)
+        self.settings_tabs.addTab(self._scroll(configuration), "Configuration")
+        dataset_group = QGroupBox("Dataset and slice", configuration)
+        dataset_form = QFormLayout(dataset_group)
+        config.addWidget(dataset_group)
         self.dataset = _combo([m.label for m in meshes])
         self.plane = _combo(["XY", "XZ", "YZ"])
         self.cell = QComboBox()
@@ -223,50 +363,100 @@ class MeshWindow(QMainWindow):
         self.energy.addItem("All combined", "All combined")
         self.mode = _combo(["Heatmaps", "Line profiles"])
         self.factor = QLineEdit("1")
+        self._custom_multiplier = self.factor.text()
+        self.factor.textEdited.connect(self._remember_custom_multiplier)
+        self.multiplier = QComboBox()
+        self.multiplier.addItem("Default (1)", 1.0)
+        self.multiplier.addItem("Custom", None)
+        path = multiplier_path if multiplier_path is not None else Path.cwd() / "multipliers.toml"
+        try:
+            presets = load_multiplier_presets(path)
+        except (OSError, ValueError, TypeError) as exc:
+            logger.warning("Could not load multiplier presets from %s: %s", path, exc)
+            self.statusBar().showMessage(f"Could not load multiplier presets: {exc}")
+        else:
+            for entry in presets.values():
+                self.multiplier.addItem(entry["description"], entry["value"])
+        self.multiplier.currentIndexChanged.connect(self._choose_multiplier)
+        self._choose_multiplier()
         for title, widget in (
             ("Dataset", self.dataset),
             ("Energy", self.energy),
             ("Plane", self.plane),
             ("Cell", self.cell),
             ("Display", self.mode),
-            ("Multiplier", self.factor),
         ):
-            form.addRow(title, widget)
-        side.addWidget(QLabel("Time index 0 · mesh-local coordinates (cm)"))
+            dataset_form.addRow(title, widget)
+        dataset_form.addRow(QLabel("Time index 0 · mesh-local coordinates (cm)"))
+        summary = QPushButton("Calculate mesh summary…", dataset_group)
+        summary.clicked.connect(self.show_summary)
+        dataset_form.addRow(summary)
+
+        multiplier_group = QGroupBox("Tally multiplier", configuration)
+        multiplier_form = QFormLayout(multiplier_group)
+        multiplier_form.addRow("Preset", self.multiplier)
+        multiplier_form.addRow("Value", self.factor)
+        config.addWidget(multiplier_group)
         self.plane.currentTextChanged.connect(self.cells)
         self.cells()
-        _button(side, "Plot settings…", self.edit_style)
-        _button(side, "Apply", self.apply)
-        _button(side, "Save displayed figure…", self.save_view)
-        _button(side, "Export slice CSV…", self.csv)
-        if len(meshes) > 1:
-            _button(side, "Export batch CSV...", self.batch_csv)
+        export_group = QGroupBox("Figure export", configuration)
+        form = QFormLayout(export_group)
+        config.addWidget(export_group)
         self.separate = QCheckBox("Individual figures for all energy bins")
-        side.addWidget(self.separate)
+        form.addRow(self.separate)
         self.format = _combo(["png", "pdf", "svg", "jpg", "tif"])
         form.addRow("Batch format", self.format)
-        self.dpi = QSpinBox()
-        self.dpi.setRange(30, 1200)
-        self.dpi.setValue(150)
-        form.addRow("Export DPI", self.dpi)
+        self.resolution = QSpinBox()
+        self.resolution.setRange(10, 500)
+        self.resolution.setValue(60)
+        form.addRow("Export resolution (px/cm)", self.resolution)
         self.width, self.height = QDoubleSpinBox(), QDoubleSpinBox()
         for field, value, title in (
-            (self.width, 10, "Figure width (in)"),
-            (self.height, 4, "Height per row (in)"),
+            (self.width, 25.4, "Figure width (cm)"),
+            (self.height, 10.16, "Height per row (cm)"),
         ):
-            field.setRange(1.0, 60.0)
+            field.setRange(CM_PER_INCH, 60.0 * CM_PER_INCH)
             field.setValue(value)
             form.addRow(title, field)
         self.timestamp = QCheckBox("Timestamp batch filenames")
-        side.addWidget(self.timestamp)
-        _button(side, "Export batch figures…", self.batch)
-        side.addStretch()
-        scroller = QScrollArea()
-        scroller.setWidgetResizable(True)
-        scroller.setWidget(controls)
-        split.addWidget(scroller)
-        split.setSizes([830, 320])
+        form.addRow(self.timestamp)
+        config.addStretch()
+        plot_settings = self._build_plot_settings()
+        self.settings_tabs.addTab(self._scroll(plot_settings), "Plot settings")
+
+        actions = QHBoxLayout()
+        _button(actions, "Save figure…", self.save_view)
+        _button(actions, "Batch figures…", self.batch)
+        side.addLayout(actions)
+        exports = QHBoxLayout()
+        _button(exports, "Slice CSV…", self.csv)
+        if len(meshes) > 1:
+            _button(exports, "Batch CSV…", self.batch_csv)
+        _button(exports, "Apply", self.apply)
+        side.addLayout(exports)
+        split.addWidget(controls)
+        split.setSizes([770, 380])
         self.setCentralWidget(split)
+
+    @property
+    def canvas(self):
+        return self._pages[self.plot_tabs.currentIndex()][0]
+
+    @property
+    def toolbar(self):
+        return self._pages[self.plot_tabs.currentIndex()][1]
+
+    @property
+    def figure(self):
+        return self.canvas.figure
+
+    def _choose_multiplier(self) -> None:
+        value = self.multiplier.currentData()
+        self.factor.setEnabled(value is None)
+        self.factor.setText(self._custom_multiplier if value is None else str(value))
+
+    def _remember_custom_multiplier(self, value: str) -> None:
+        self._custom_multiplier = value
 
     def cells(self):
         axis = next(a for a in "XYZ" if a not in self.plane.currentText())
@@ -277,60 +467,152 @@ class MeshWindow(QMainWindow):
         for i, (low, high) in enumerate(pairwise(grid)):
             self.cell.addItem(f"{i}   [{low:g}, {high:g}] cm", i)
 
-    def edit_style(self):
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Mesh plot settings")
-        layout = QVBoxLayout(dialog)
+    @staticmethod
+    def _scroll(body: QWidget) -> QScrollArea:
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        body = QWidget()
-        form = QFormLayout(body)
         scroll.setWidget(body)
-        layout.addWidget(scroll)
-        fields = {}
-        for key, value in vars(self.style).items():
-            if key in ("cmap", "error_cmap", "position"):
-                widget = _combo(["right", "bottom"] if key == "position" else list(colormaps))
-                widget.setCurrentText(value)
-            elif isinstance(value, bool):
-                widget = QCheckBox()
-                widget.setChecked(value)
+        return scroll
+
+    def _build_plot_settings(self) -> QWidget:
+        body = QWidget()
+        groups = QVBoxLayout(body)
+        self.style_fields = {}
+        color_scale = [("Linear", False), ("Logarithmic", True)]
+        choices = {
+            "logarithmic": color_scale,
+            "error_logarithmic": color_scale,
+            "position": [("Vertical (right)", "right"), ("Horizontal (below plot)", "bottom")],
+            "cmap": [(name, name) for name in COLORMAPS],
+            "error_cmap": [(name, name) for name in COLORMAPS],
+            "profile_grid": [(name.title(), name) for name in ("off", "major", "minor", "both")],
+            "profile_grid_axis": [("Both axes", "both"), ("X axis", "x"), ("Y axis", "y")],
+        }
+        for title, options in (
+            (
+                "Mean values",
+                (
+                    ("label", "Colorbar and profile label"),
+                    ("logarithmic", "Scale"),
+                    ("minimum", "Minimum"),
+                    ("maximum", "Maximum"),
+                    ("cmap", "Colormap"),
+                    ("levels", "Color levels"),
+                    ("color_ticks", "Colorbar ticks"),
+                    ("percentile", "Auto maximum percentile"),
+                ),
+            ),
+            (
+                "Relative errors",
+                (
+                    ("error_logarithmic", "Scale"),
+                    ("error_min", "Minimum"),
+                    ("error_max", "Maximum"),
+                    ("error_cmap", "Colormap"),
+                    ("error_levels", "Color levels"),
+                    ("error_ticks", "Colorbar ticks"),
+                ),
+            ),
+            (
+                "Heatmap layout",
+                (
+                    ("position", "Colorbar orientation"),
+                    ("cuts", "Show profile cut lines"),
+                    ("hmin", "Horizontal minimum (cm)"),
+                    ("hmax", "Horizontal maximum (cm)"),
+                    ("vmin", "Vertical minimum (cm)"),
+                    ("vmax", "Vertical maximum (cm)"),
+                ),
+            ),
+            (
+                "Line profiles",
+                (
+                    ("profile_grid", "Grid lines"),
+                    ("profile_grid_axis", "Grid axes"),
+                    ("horizontal_cut", "Horizontal cut position (cm)"),
+                    ("vertical_cut", "Vertical cut position (cm)"),
+                    ("profile_min", "Mean minimum"),
+                    ("profile_max", "Mean maximum"),
+                    ("error_profile_min", "Relative error minimum"),
+                    ("error_profile_max", "Relative error maximum"),
+                    ("profile_ticks", "Value ticks"),
+                    ("position_ticks", "Position ticks"),
+                ),
+            ),
+        ):
+            group = QGroupBox(title, body)
+            form = QFormLayout(group)
+            groups.addWidget(group)
+            for key, label in options:
+                value = getattr(self.style, key)
+                if key in choices:
+                    widget = QComboBox()
+                    for text, data in choices[key]:
+                        widget.addItem(text, data)
+                    widget.setCurrentIndex(widget.findData(value))
+                elif isinstance(value, bool):
+                    widget = QCheckBox()
+                    widget.setChecked(value)
+                else:
+                    widget = QLineEdit("" if value is None else str(value))
+                    widget.setPlaceholderText("Auto")
+                form.addRow(label, widget)
+                self.style_fields[key] = widget
+        groups.addStretch()
+        return body
+
+    def _read_style(self) -> MeshStyle:
+        values = {}
+        for key, widget in self.style_fields.items():
+            if isinstance(widget, QCheckBox):
+                value = widget.isChecked()
+            elif isinstance(widget, QComboBox):
+                value = widget.currentData()
             else:
-                widget = QLineEdit("" if value is None else str(value))
-                widget.setPlaceholderText("Auto")
-            form.addRow(key.replace("_", " ").capitalize(), widget)
-            fields[key] = widget
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+                value = widget.text().strip()
+                if key != "label":
+                    convert = int if key.endswith(("levels", "ticks")) else float
+                    try:
+                        value = convert(value) if value else None
+                    except ValueError as exc:
+                        raise ValueError(f"{key.replace('_', ' ')} requires a number") from exc
+                    if value is not None and not math.isfinite(value):
+                        raise ValueError(f"{key.replace('_', ' ')} must be finite")
+            values[key] = value
+        style = replace(self.style, **values)
+        style.validate()
+        return style
+
+    def show_summary(self) -> None:
+        """Read all available individual bins of the selected mesh on demand."""
+        mesh = self.meshes[self.dataset.currentIndex()]
+        try:
+            summary = file_job(
+                self, f"Calculating summary for {mesh.label}", partial(calculate_mesh_summary, mesh)
+            )
+        except ValueError as exc:
+            QMessageBox.warning(self, "Mesh summary", str(exc))
+            return
+
+        sum_error = summary.sum_standard_error
+        mean_error = summary.mean_standard_error
+        relative = summary.relative_error
+        sum_text = "Unavailable" if sum_error is None else f"{sum_error:.8g}"
+        mean_text = "Unavailable" if mean_error is None else f"{mean_error:.8g}"
+        relative_text = "Unavailable" if relative is None else f"{relative:.4%}"
+        QMessageBox.information(
+            self,
+            "Mesh summary",
+            f"{mesh.label}\n\n"
+            f"Individual bins: {summary.bin_count:,}\n"
+            f"Sum of bin values: {summary.summed_value:.8g}\n"
+            f"Arithmetic mean: {summary.mean_value:.8g}\n"
+            f"Estimated standard error of the sum: {sum_text}\n"
+            f"Estimated standard error of the mean: {mean_text}\n"
+            f"Estimated relative error: {relative_text}\n\n"
+            "Uses the values stored by MCNP, before the viewer multiplier. "
+            "The uncertainty estimate assumes independent bins.",
         )
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        layout.addWidget(buttons)
-        dialog.resize(420, 550)
-        while dialog.exec():
-            try:
-                values = {}
-                for key, widget in fields.items():
-                    if isinstance(widget, QCheckBox):
-                        value = widget.isChecked()
-                    elif isinstance(widget, QComboBox):
-                        value = widget.currentText()
-                    else:
-                        value = widget.text().strip()
-                        if key != "label":
-                            convert = int if key.endswith(("levels", "ticks")) else float
-                            value = convert(value) if value else None
-                            if value is not None and not math.isfinite(value):
-                                raise ValueError(f"{key} must be finite")
-                    values[key] = value
-                style = replace(self.style, **values)
-                style.validate()
-            except ValueError as exc:
-                QMessageBox.warning(self, "Mesh plot settings", str(exc))
-                continue
-            self.style = style
-            self.apply()
-            break
 
     def selection(self):
         factor = float(self.factor.text())
@@ -348,43 +630,67 @@ class MeshWindow(QMainWindow):
         mesh = self.meshes[self.dataset.currentIndex()]
         try:
             plane, index, factor = self.selection()
+            style = self._read_style()
             energies = self.energies()
             views = file_job(
                 self,
-                "Reading mesh slice",
+                f"Reading {plane} slice of {mesh.label}",
                 lambda: [
                     (mesh.energy_title(e), read_slice(mesh, plane, index, e, factor))
                     for e in energies
                 ],
             )
+            self.style = style
             self._display_profiles = self.mode.currentIndex() == 1
-            draw_mesh(self.figure, mesh.label, views, self.style, self._display_profiles)
-            self.toolbar.update()
-            self.canvas.draw_idle()
+            self._views = views
+            self._mesh_label = mesh.label
+            self._rendered_tabs.clear()
+            self._render_tab(self.plot_tabs.currentIndex())
         except ValueError as exc:
             QMessageBox.warning(self, "Plot mesh", str(exc))
 
+    def _render_tab(self, index: int) -> None:
+        if not self._views or index < 0 or index in self._rendered_tabs:
+            return
+        draw_mesh(
+            self.figure,
+            self._mesh_label,
+            self._views,
+            self.style,
+            self._display_profiles,
+            relative_error=index == 1,
+        )
+        self._rendered_tabs.add(index)
+        self.toolbar.update()
+        self.canvas.draw_idle()
+
     def save_view(self):
+        if not self._views:
+            return
+        stem = "mesh_errors" if self.plot_tabs.currentIndex() == 1 else "mesh_mean"
         path, _ = QFileDialog.getSaveFileName(
             self,
             "Save mesh figure",
-            str(self.history.directory("figure", self.meshes[0].sidecar.parent) / "mesh.png"),
+            str(self.history.directory("figure", self.meshes[0].sidecar.parent) / f"{stem}.png"),
             "PNG (*.png);;PDF (*.pdf);;SVG (*.svg)",
         )
         if path:
             original_size = self.figure.get_size_inches().copy()
             try:
-                rows = max(1, len(self.figure.axes) // (2 if self._display_profiles else 4))
                 self.figure.set_size_inches(
-                    self.width.value(), self.height.value() * rows, forward=False
+                    self.width.value() / CM_PER_INCH,
+                    self.height.value() * len(self._views) / CM_PER_INCH,
+                    forward=False,
                 )
-                self.figure.savefig(path, dpi=self.dpi.value())
+                self.figure.savefig(path, dpi=self.resolution.value() * CM_PER_INCH)
             except (OSError, ValueError) as exc:
+                logger.warning("Could not save mesh figure to %s: %s", path, exc)
                 QMessageBox.warning(self, "Save mesh figure", str(exc))
                 return
             finally:
                 self.figure.set_size_inches(original_size, forward=False)
                 self.canvas.draw_idle()
+            logger.info("Saved mesh figure to %s", path)
             self.history.remember("figure", Path(path).parent)
 
     def csv(self):
@@ -402,12 +708,13 @@ class MeshWindow(QMainWindow):
             try:
                 file_job(
                     self,
-                    "Exporting slice CSV",
+                    f"Exporting {mesh.label} slice to {path}",
                     partial(export_csv, Path(path), mesh, *self.selection()),
                 )
             except ValueError as exc:
                 QMessageBox.warning(self, "Export CSV", str(exc))
                 return
+            logger.info("Saved mesh slice CSV to %s", path)
             self.history.remember("data", Path(path).parent)
 
     def batch_csv(self):
@@ -424,6 +731,7 @@ class MeshWindow(QMainWindow):
                 QMessageBox.warning(self, "Batch CSV", str(exc))
                 return
             self.history.remember("data", Path(folder))
+            logger.info("Saved %s mesh CSV files to %s", len(self.meshes), folder)
             self.statusBar().showMessage(f"Saved {len(self.meshes)} CSV files to {folder}")
 
     def batch(self):
@@ -436,12 +744,15 @@ class MeshWindow(QMainWindow):
             return
         try:
             plane, index, factor = self.selection()
+            style = self._read_style()
             separate = self.separate.isChecked()
             energies = self.energies(separate)
             groups = [[e] for e in energies] if separate else [energies]
-            suffix, dpi = self.format.currentText(), self.dpi.value()
+            suffix = self.format.currentText()
+            dpi = self.resolution.value() * CM_PER_INCH
             profiles = self.mode.currentIndex() == 1
-            width, height = self.width.value(), self.height.value()
+            width = self.width.value() / CM_PER_INCH
+            height = self.height.value() / CM_PER_INCH
             stamp = datetime.now().strftime("_%Y%m%d-%H%M") if self.timestamp.isChecked() else ""
             operation = partial(
                 export_figures,
@@ -451,17 +762,19 @@ class MeshWindow(QMainWindow):
                 plane,
                 index,
                 factor,
-                self.style,
+                style,
                 profiles,
                 suffix,
                 dpi,
                 width,
                 height,
                 stamp,
+                relative_error=self.plot_tabs.currentIndex() == 1,
             )
             count = file_job(self, "Exporting mesh figures", operation)
         except ValueError as exc:
             QMessageBox.warning(self, "Batch export", str(exc))
             return
         self.history.remember("figure", Path(folder))
+        logger.info("Saved %s mesh figures to %s", count, folder)
         self.statusBar().showMessage(f"Saved {count} figures to {folder}")

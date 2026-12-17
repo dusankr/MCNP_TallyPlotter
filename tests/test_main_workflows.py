@@ -125,7 +125,7 @@ class QtMainWorkflows(unittest.TestCase):
         window.show()
         buttons = {button.text(): button for button in window.findChildren(QPushButton)}
         options = {box.text(): box for box in window.findChildren(QCheckBox)}
-        table = window.findChild(QTableView)
+        table = window.findChild(QTableView, "spectrumTallies")
         model = table.model()
 
         def click(text):
