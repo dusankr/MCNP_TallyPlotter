@@ -8,7 +8,7 @@ from functools import partial
 from itertools import pairwise
 from pathlib import Path
 
-from matplotlib.backends.backend_qtagg import NavigationToolbar2QT
+from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
 from matplotlib.figure import Figure
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -50,7 +50,6 @@ from tallyplotter.io.mesh import (
 )
 from tallyplotter.io.presets import load_multiplier_presets
 from tallyplotter.plotting.mesh import MeshStyle, draw_mesh, export_figures
-from tallyplotter.ui.qt.appearance import PlotCanvas
 from tallyplotter.ui.qt.file_job import file_job
 
 logger = logging.getLogger(__name__)
@@ -389,8 +388,7 @@ class MeshWindow(QMainWindow):
         for title in ("Mean values", "Relative errors"):
             chart = QWidget()
             layout = QVBoxLayout(chart)
-            canvas = PlotCanvas(Figure(layout="constrained"))
-            canvas.apply_appearance()
+            canvas = FigureCanvasQTAgg(Figure(layout="constrained"))
             toolbar = MeshToolbar(canvas, self)
             layout.addWidget(canvas, 1)
             layout.addWidget(toolbar)
@@ -718,7 +716,6 @@ class MeshWindow(QMainWindow):
         )
         self._rendered_tabs.add(index)
         self.toolbar.update()
-        self.canvas.apply_appearance()
         self.canvas.draw_idle()
 
     def save_view(self):

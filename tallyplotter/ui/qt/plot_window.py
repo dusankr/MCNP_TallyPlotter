@@ -15,14 +15,13 @@ from PySide6.QtWidgets import (
     QPushButton, QSplitter, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget,
 )
-from matplotlib.backends.backend_qtagg import NavigationToolbar2QT
+from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
 from matplotlib.figure import Figure
 import tomli_w
 
 from modules.curve_scaling_mod import validate_curve_multipliers
 from modules.tally_data import Tally
 from tallyplotter.io.cross_sections import identify_library, read_library, selected_curves
-from tallyplotter.ui.qt.appearance import PlotCanvas
 from tallyplotter.ui.qt.file_job import file_job
 from tallyplotter.io.legends import (
     LEGEND_FILENAME, read_labels, read_legend_document, validate_legend_document,
@@ -120,7 +119,7 @@ class PlotWindow(QMainWindow):
         self.secondary = None
         self.figure = Figure(layout='constrained')
         self.axes = self.figure.add_subplot()
-        self.canvas = PlotCanvas(self.figure)
+        self.canvas = FigureCanvasQTAgg(self.figure)
         self.toolbar = PlotToolbar(self.canvas, self)
         self.toolbar.ranges_changed.connect(self._sync_ranges)
 
@@ -329,7 +328,6 @@ class PlotWindow(QMainWindow):
         if had_secondary or self.secondary is not None:
             self.toolbar.update()
         self.settings = settings
-        self.canvas.apply_appearance()
         self.canvas.draw_idle()
         self.statusBar().clearMessage()
 

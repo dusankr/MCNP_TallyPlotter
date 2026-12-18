@@ -3,8 +3,7 @@
 import math
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt, Signal
-from PySide6.QtGui import QColor, QPalette
-from PySide6.QtWidgets import QApplication
+from PySide6.QtGui import QColor
 
 from tallyplotter.application import TallyCollection
 from tallyplotter.core.merge import split_tally_key
@@ -86,8 +85,7 @@ class TallyModel(QAbstractTableModel):
             return (Qt.CheckState.Checked if tally_id in self._checked
                     else Qt.CheckState.Unchecked)
         if role == Qt.ItemDataRole.ForegroundRole and tally_id in self._zero_values:
-            base = QApplication.palette().color(QPalette.ColorRole.Base)
-            return QColor('#ff8b8b' if base.lightness() < 128 else '#c00000')
+            return QColor('#c00000')
         if role == Qt.ItemDataRole.DisplayRole or (
             role == Qt.ItemDataRole.EditRole and column == self.legend_column
         ):

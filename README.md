@@ -62,8 +62,7 @@ The main window opens on **2D tallies**. Its directory scan recognizes text
 outputs regardless of filename extension and skips common binary formats. The
 Qt dialogs remember successful destinations across restarts. Spectrum and mesh
 figures share a figure folder, and CSV and XLSX share a data-export folder.
-Use **Dark mode** beside the main tabs to switch the windows and live plots
-between light and dark. The app remembers your choice. The **Activity** panel
+The **Activity** panel
 at the bottom of the main window shows recent progress, skipped files and
 tallies, warnings, and save locations. **Copy** copies the selected text or the
 full activity log. The panel keeps the latest 1,000 lines during the session.

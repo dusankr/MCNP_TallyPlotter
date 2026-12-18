@@ -183,29 +183,18 @@ class PlotControlsTests(unittest.TestCase):
             app.processEvents()
 
 
-    def test_scale_buttons_and_persistent_main_appearance(self):
-        from PySide6.QtCore import QSettings
-        from PySide6.QtGui import QPalette
-        from PySide6.QtWidgets import QApplication, QCheckBox, QRadioButton
-        from matplotlib.colors import to_rgba
+    def test_axis_scale_buttons_respect_manual_replot(self):
+        from PySide6.QtWidgets import QApplication, QRadioButton, QWidget
 
-        from tallyplotter.ui.qt.appearance import set_dark_mode
-        from tallyplotter.ui.qt.dialog_history import DialogHistory
-        from tallyplotter.ui.qt.main_window import MainWindow
         from tallyplotter.ui.qt.plot_window import PlotWindow
 
         app = QApplication.instance() or QApplication([
             'tallyplotter', '-platform', os.environ.get('QT_QPA_PLATFORM', 'offscreen'),
         ])
-        self.addCleanup(set_dark_mode, False)
+        parent = QWidget()
         with tempfile.TemporaryDirectory() as directory:
-            folder = Path(directory)
-            preferences = folder / 'app.ini'
-            history = DialogHistory(QSettings(str(preferences), QSettings.Format.IniFormat))
-            main = MainWindow(history=history)
-            window = PlotWindow(sample_tallies(), main, config_path=folder / 'config.toml')
-            main.show()
-            window.show()
+            config = Path(directory) / 'config.toml'
+            window = PlotWindow(sample_tallies(), parent, config_path=config)
             try:
                 linear = window.controls.findChild(QRadioButton, 'y_scale_linear')
                 logarithmic = window.controls.findChild(QRadioButton, 'y_scale_log')
@@ -218,35 +207,8 @@ class PlotControlsTests(unittest.TestCase):
                 window.controls.fields['Auto replot'].setChecked(False)
                 logarithmic.click()
                 self.assertEqual(window.axes.get_yscale(), 'linear')
-                window.axes.set_xlim(0.8, 2.4)
-                dark, = (box for box in main.findChildren(QCheckBox) if box.text() == 'Dark mode')
-                dark.click()
-                app.processEvents()
-                base = main.palette().color(QPalette.ColorRole.Base)
-                self.assertLess(base.lightness(), 128)
-                self.assertEqual(window.axes.get_facecolor(), to_rgba(base.name()))
-                self.assertEqual(window.axes.get_yscale(), 'linear')
-                self.assertEqual(window.axes.get_xlim(), (0.8, 2.4))
-                self.assertTrue(logarithmic.isChecked())
-                self.assertEqual(window.axes.get_legend().get_texts()[0].get_color(),
-                                 main.palette().color(QPalette.ColorRole.Text).name())
-
-                new_history = DialogHistory(QSettings(str(preferences), QSettings.Format.IniFormat))
-                reopened = MainWindow(history=new_history)
-                try:
-                    saved, = (box for box in reopened.findChildren(QCheckBox)
-                              if box.text() == 'Dark mode')
-                    self.assertTrue(saved.isChecked())
-                finally:
-                    reopened.close()
-
                 window.replot()
                 self.assertEqual(window.axes.get_yscale(), 'log')
-                self.assertEqual(window.axes.get_facecolor(), to_rgba(base.name()))
-                dark.click()
-                app.processEvents()
-                self.assertEqual(window.axes.get_facecolor(), to_rgba('white'))
             finally:
                 window.close()
-                main.close()
                 app.processEvents()
