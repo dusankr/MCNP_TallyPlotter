@@ -407,7 +407,9 @@ class FormatTests(unittest.TestCase):
         app.processEvents()
 
     def test_mesh_viewer_history_and_toolbar(self):
+        from matplotlib.colors import to_rgba
         from PySide6.QtCore import QSettings, Qt
+        from PySide6.QtGui import QPalette
         from PySide6.QtWidgets import (
             QApplication,
             QFileDialog,
@@ -416,6 +418,7 @@ class FormatTests(unittest.TestCase):
             QWidget,
         )
 
+        from tallyplotter.ui.qt.appearance import set_dark_mode
         from tallyplotter.ui.qt.dialog_history import DialogHistory
         from tallyplotter.ui.qt.mesh_window import MeshTab, MeshWindow
 
@@ -484,6 +487,16 @@ class FormatTests(unittest.TestCase):
         self.assertEqual(mean.get_clim(), (1, 50))
         np.testing.assert_allclose(mean.get_array()[0, 0], 8)
         self.assertEqual(mean.colorbar.orientation, "horizontal")
+        set_dark_mode(True)
+        try:
+            app.processEvents()
+            dark = app.palette().color(QPalette.ColorRole.Base)
+            self.assertLess(dark.lightness(), 128)
+            self.assertEqual(window.figure.get_facecolor(), to_rgba(dark.name()))
+            self.assertIs(window.figure.axes[0].collections[0], mean)
+        finally:
+            set_dark_mode(False)
+            app.processEvents()
         window.plot_tabs.setCurrentIndex(1)
         self.assertEqual(len(window.figure.axes), 2)
         errors = window.figure.axes[0].collections[0]

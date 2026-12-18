@@ -62,7 +62,8 @@ The main window opens on **2D tallies**. Its directory scan recognizes text
 outputs regardless of filename extension and skips common binary formats. The
 Qt dialogs remember successful destinations across restarts. Spectrum and mesh
 figures share a figure folder, and CSV and XLSX share a data-export folder.
-The **Activity** panel
+Use **Dark mode** beside the main tabs to switch the windows and live plots
+between light and dark. The app remembers your choice. The **Activity** panel
 at the bottom of the main window shows recent progress, skipped files and
 tallies, warnings, and save locations. **Copy** copies the selected text or the
 full activity log. The panel keeps the latest 1,000 lines during the session.
@@ -120,7 +121,9 @@ See [XS plotting notes](doc/xs_plotting.md) for the ENDF and ACE API review.
 
 The Qt plot window places the chart and toolbar on the left, with one column
 of controls per tab on the right. **Plot** holds axis scales, ranges, and
-data inputs. **Data** holds multipliers, curve scaling, and the moving average.
+data inputs, including **Show cross sections**. Select **Linear** or **Log**
+directly for each axis. **Data** holds multipliers, curve scaling, and the
+moving average.
 **Appearance** holds titles, fonts, legends, line styles, and the grid.
 Open **XS** for cross sections and **Export** to save figures. Use
 **Legend editor** under **Appearance** to edit saved tally labels in

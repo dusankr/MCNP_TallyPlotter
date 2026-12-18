@@ -5,13 +5,46 @@ from math import isfinite
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout,
-    QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy, QTabWidget, QToolButton,
+    QButtonGroup, QCheckBox, QComboBox, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout,
+    QLabel, QLineEdit, QPushButton, QRadioButton, QScrollArea, QSizePolicy, QTabWidget, QToolButton,
     QVBoxLayout, QWidget,
 )
 
 from modules.moving_average_mod import validate_window
 from tallyplotter.io.plot_settings import ENUM_SETTINGS
+
+
+class AxisScaleChoice(QWidget):
+    """An exclusive Linear/Log choice with both options visible."""
+
+    changed = Signal()
+
+    def __init__(self, key: str, label: str) -> None:
+        super().__init__()
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.buttons = QButtonGroup(self)
+        for button_id, text in enumerate(('Linear', 'Log')):
+            button = QRadioButton(text, self)
+            button.setObjectName(f'{key}_{text.lower()}')
+            button.setAccessibleName(f'{label}, {text}')
+            self.buttons.addButton(button, button_id)
+            layout.addWidget(button)
+        layout.addStretch()
+        self.buttons.button(0).setChecked(True)
+        self.buttons.buttonToggled.connect(self._on_toggled)
+
+    def _on_toggled(self, _button: QRadioButton, checked: bool) -> None:
+        if checked:
+            self.changed.emit()
+
+    def value(self) -> str:
+        """Return the selected Matplotlib scale."""
+        return 'log' if self.buttons.checkedId() == 1 else 'linear'
+
+    def set_value(self, value: str) -> None:
+        """Select a scale from plot preferences."""
+        self.buttons.button(int(value == 'log')).setChecked(True)
 
 
 class PlotControls(QTabWidget):
@@ -41,8 +74,10 @@ class PlotControls(QTabWidget):
 
         form = self._group(main, 'Axis scale')
         for axis in ('x', 'y', 'y2'):
-            self.choice(form, f'{axis}_scale', f'{axis.upper()} axis',
-                        [('Linear', 'linear'), ('Log', 'log')])
+            key, label = f'{axis}_scale', f'{axis.upper()} axis'
+            self.fields[key] = scale = AxisScaleChoice(key, label)
+            form.addRow(label, scale)
+            scale.changed.connect(self._changed)
 
         form = self._group(appearance, 'Axis and plot titles')
         for key, label in zip(self.TITLES, ('X', 'Y', 'Ratio Y', 'XS Y')):
@@ -80,8 +115,7 @@ class PlotControls(QTabWidget):
         form.addRow('Size (cm)', dimensions)
         self.entry(form, 'fig_dpi', 'DPI')
 
-        form = self._group(xs, 'Cross sections')
-        self.check(form, 'xs_switch', 'Show cross sections')
+        self._group(xs, 'Cross sections')
 
         form = self._group(main, 'Axis limits')
         limits = QGridLayout()
@@ -113,6 +147,7 @@ class PlotControls(QTabWidget):
         self.check(form, 'data_var', 'Normalize per MeV')
         self.check(form, 'error_bar', 'Error bars')
         self.check(form, 'first_bin', 'Show first bin')
+        self.check(form, 'xs_switch', 'Show cross sections')
         self.choice(form, 'ratio', '', [('No ratio', 'no ratio')] +
                     [(key, key) for key in tally_ids])
         self.fields['ratio'].setAccessibleName('Ratio reference')
@@ -243,6 +278,8 @@ class PlotControls(QTabWidget):
                 value = settings[key]
                 if isinstance(widget, QCheckBox):
                     widget.setChecked(value)
+                elif isinstance(widget, AxisScaleChoice):
+                    widget.set_value(value)
                 elif isinstance(widget, QComboBox):
                     if key.endswith('_preset') and widget.findData(value) < 0:
                         value = 'custom'
@@ -277,6 +314,8 @@ class PlotControls(QTabWidget):
                 settings[key] = widget.isChecked()
             elif isinstance(widget, QComboBox):
                 settings[key] = widget.currentData()
+            elif isinstance(widget, AxisScaleChoice):
+                settings[key] = widget.value()
             elif key in ('tally_multiplier', 'moving_average_window') and not widget.isEnabled():
                 continue
             elif key in self.EDITABLE_NUMBERS or key.endswith(('_min', '_max')):

@@ -187,8 +187,8 @@ def draw_mesh(figure, label, slices, style, profiles=False, *, relative_error=Fa
         axis.set_xlim(style.hmin, style.hmax)
         axis.set_ylim(style.vmin, style.vmax)
         if style.cuts:
-            axis.axvline(hx[v], color="black", linestyle="--", linewidth=0.7)
-            axis.axhline(vy[h], color="black", linestyle="--", linewidth=0.7)
+            axis.axvline(hx[v], color="black", linestyle="--", linewidth=0.7, gid="plot-guide")
+            axis.axhline(vy[h], color="black", linestyle="--", linewidth=0.7, gid="plot-guide")
 
 
 def export_figures(

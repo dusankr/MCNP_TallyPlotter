@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 from tallyplotter.application import MergeResult, TallyCollection
 from tallyplotter.io.mcnp_output import ReadResult, read_directory
 from tallyplotter.ui.qt.activity import ActivityPanel
+from tallyplotter.ui.qt.appearance import DARK_MODE_KEY, set_dark_mode
 from tallyplotter.ui.qt.mesh_window import MeshTab
 from tallyplotter.ui.qt.dialog_history import DialogHistory
 from tallyplotter.ui.qt.plot_window import PlotWindow
@@ -119,12 +120,23 @@ class MainWindow(QMainWindow):
         tabs.addTab(content, "2D tallies")
         self.mesh_tab = MeshTab(self.history, tabs)
         tabs.addTab(self.mesh_tab, "FMESH")
+        dark_mode = QCheckBox("Dark mode", tabs)
+        dark_mode.setChecked(self.history.settings.value(DARK_MODE_KEY, False, type=bool))
+        dark_mode.toggled.connect(self._set_dark_mode)
+        tabs.setCornerWidget(dark_mode, Qt.Corner.TopRightCorner)
+        set_dark_mode(dark_mode.isChecked())
         self.setCentralWidget(tabs)
         self.activity = ActivityPanel(self)
         self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.activity)
         self.resizeDocks([self.activity], [130], Qt.Orientation.Vertical)
         self.statusBar().showMessage('Select a directory with MCNP output files.')
         self._update_actions()
+
+    @Slot(bool)
+    def _set_dark_mode(self, enabled: bool) -> None:
+        set_dark_mode(enabled)
+        self.history.settings.setValue(DARK_MODE_KEY, enabled)
+        self.history.settings.sync()
 
     @Slot()
     def _update_actions(self) -> None:

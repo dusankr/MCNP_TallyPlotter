@@ -119,7 +119,8 @@ def render_spectra(
         axes.set_title(settings['fig_title'] or '', fontsize=settings['fig_title_size'])
     axes.grid(settings['grid_switch'], which=settings['grid_opt'], axis=settings['grid_ax'])
     if ratio and settings['ratio_reference_line']:
-        axes.axhline(1.0, color='black', linestyle='--', linewidth=.75, zorder=3)
+        axes.axhline(1.0, color='black', linestyle='--', linewidth=.75, zorder=3,
+                    gid='plot-guide')
 
     handles, labels = axes.get_legend_handles_labels()
     secondary = None
