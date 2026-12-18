@@ -33,37 +33,37 @@ class PlotControls(QTabWidget):
         self.title_presets = {}
         self.multiplier_presets = {}
 
-        main, limits_panel = self._tab('Plot settings', 2)
-        data, average = self._tab('Data modifications', 2)
-        titles, style = self._tab('Appearance', 2)
-        xs, = self._tab('XS', 1)
-        export, = self._tab('Export', 1)
+        main = self._tab('Plot')
+        data = self._tab('Data')
+        appearance = self._tab('Appearance')
+        xs = self._tab('XS')
+        export = self._tab('Export')
 
         form = self._group(main, 'Axis scale')
         for axis in ('x', 'y', 'y2'):
             self.choice(form, f'{axis}_scale', f'{axis.upper()} axis',
                         [('Linear', 'linear'), ('Log', 'log')])
 
-        form = self._group(main, 'Data input')
-        self.check(form, 'data_var', 'Normalize per MeV')
-        self.check(form, 'error_bar', 'Error bars')
-        self.check(form, 'first_bin', 'Show first bin')
-        self.choice(form, 'ratio', '', [('No ratio', 'no ratio')] +
-                    [(key, key) for key in tally_ids])
-        self.fields['ratio'].setAccessibleName('Ratio reference')
-        self.check(form, 'ratio_reference_line', 'Ideal ratio line (y = 1)')
+        form = self._group(appearance, 'Axis and plot titles')
+        for key, label in zip(self.TITLES, ('X', 'Y', 'Ratio Y', 'XS Y')):
+            self.choice(form, key + '_preset', label, [])
+            self.entry(form, key, '')
+            self.fields[key].setAccessibleName(f'{label} title text')
+        self.check(form, 'fig_title_switch', 'Show plot title')
+        self.entry(form, 'fig_title', 'Title')
+        self.entry(form, 'fig_title_size', 'Font size')
 
-        form = self._group(style, 'Legend')
+        form = self._group(appearance, 'Legend')
         self.choice(form, 'leg_pos', 'Position', [
             (value, value) for value in sorted(ENUM_SETTINGS['leg_pos'])
         ])
         self.entry(form, 'leg_size', 'Font size')
 
-        form = self._group(style, 'Axis fonts')
+        form = self._group(appearance, 'Axis fonts')
         self.entry(form, 'ax_label_size', 'Label size')
         self.entry(form, 'tics_size', 'Tick size')
 
-        form = self._group(style, 'Grid')
+        form = self._group(appearance, 'Grid')
         self.check(form, 'grid_switch', 'Show grid')
         for key, label in (('grid_opt', 'Ticks'), ('grid_ax', 'Axes')):
             self.choice(form, key, label, [(value, value) for value in sorted(ENUM_SETTINGS[key])])
@@ -83,7 +83,7 @@ class PlotControls(QTabWidget):
         form = self._group(xs, 'Cross sections')
         self.check(form, 'xs_switch', 'Show cross sections')
 
-        form = self._group(limits_panel, 'Axis limits')
+        form = self._group(main, 'Axis limits')
         limits = QGridLayout()
         limits.setContentsMargins(0, 0, 0, 0)
         limits.setHorizontalSpacing(4)
@@ -109,31 +109,31 @@ class PlotControls(QTabWidget):
             limits.addWidget(reset, row, 3)
         form.addRow(limits)
 
+        form = self._group(main, 'Data input')
+        self.check(form, 'data_var', 'Normalize per MeV')
+        self.check(form, 'error_bar', 'Error bars')
+        self.check(form, 'first_bin', 'Show first bin')
+        self.choice(form, 'ratio', '', [('No ratio', 'no ratio')] +
+                    [(key, key) for key in tally_ids])
+        self.fields['ratio'].setAccessibleName('Ratio reference')
+        self.check(form, 'ratio_reference_line', 'Ratio guide (y = 1)')
+
         form = self._group(data, 'Tally multiplier')
         self.choice(form, 'multiplier_preset', '', [])
         self.fields['multiplier_preset'].setAccessibleName('Multiplier preset')
         self.entry(form, 'tally_multiplier', 'Value')
 
-        form = self._group(style, 'Line options')
+        form = self._group(appearance, 'Line options')
         self.check(form, 'line_style_by_file', 'Line style by file')
         self.entry(form, 'line_width', 'Line width')
 
-        form = self._group(titles, 'Axis and plot titles')
-        for key, label in zip(self.TITLES, ('X', 'Y', 'Ratio Y', 'XS Y')):
-            self.choice(form, key + '_preset', label, [])
-            self.entry(form, key, '')
-            self.fields[key].setAccessibleName(f'{label} title text')
-        self.check(form, 'fig_title_switch', 'Show plot title')
-        self.entry(form, 'fig_title', 'Title')
-        self.entry(form, 'fig_title_size', 'Font size')
-
-        form = self._group(average, 'Moving average')
+        form = self._group(data, 'Moving average')
         self.choice(form, 'moving_average_mode', 'Display',
                     [('Original only', 'original'), ('Original + average', 'both'),
                      ('Average only', 'average')])
         self.entry(form, 'moving_average_window', 'Window (bins)')
         self.fields['moving_average_window'].setToolTip('Enter an odd number of bins.')
-        for column in (main, limits_panel, data, average, titles, style, xs, export):
+        for column in (main, data, appearance, xs, export):
             column.addStretch()
 
         auto = QCheckBox('Auto replot', self)
@@ -142,26 +142,16 @@ class PlotControls(QTabWidget):
         self.fields['Auto replot'] = auto
         self._syncing = False
 
-    def _tab(self, title: str, count: int) -> tuple[QVBoxLayout, ...]:
-        panel = QWidget(self)
-        columns = QHBoxLayout(panel)
-        columns.setContentsMargins(4, 4, 4, 4)
-        columns.setSpacing(6)
-        self.addTab(panel, title)
-        return tuple(self._column(columns) for _ in range(count))
-
-    @staticmethod
-    def _column(columns: QHBoxLayout) -> QVBoxLayout:
-        scroll = QScrollArea()
+    def _tab(self, title: str) -> QVBoxLayout:
+        scroll = QScrollArea(self)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         body = QWidget()
         stack = QVBoxLayout(body)
-        stack.setContentsMargins(0, 0, 3, 0)
+        stack.setContentsMargins(4, 4, 4, 4)
         stack.setSpacing(6)
         scroll.setWidget(body)
-        columns.addWidget(scroll, 1)
+        self.addTab(scroll, title)
         return stack
 
     def _group(self, layout: QVBoxLayout, title: str) -> QFormLayout:
@@ -174,11 +164,12 @@ class PlotControls(QTabWidget):
         self.forms[title] = form
         return form
 
-    def add_action(self, group: str, text: str, callback) -> None:
+    def add_action(self, group: str, text: str, callback) -> QPushButton:
         """Place an action alongside the settings it operates on."""
         button = QPushButton(text)
         button.clicked.connect(callback)
         self.forms[group].addRow(button)
+        return button
 
     def check(self, form, key, label):
         widget = QCheckBox(label)

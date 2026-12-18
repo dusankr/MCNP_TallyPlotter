@@ -109,15 +109,18 @@ catalog immediately and can be reopened with **Add mesh files**.
 
 In a spectrum window, **Read XS** accepts the existing IAEA text export,
 neutron ENDF-6 evaluations and continuous-energy neutron ACE files. Choose
-one or more available material/table and reaction entries using Ctrl or Shift.
+the curves to show from the file. Text exports list every named dataset,
+including datasets headed by `#name:`. Use **Choose curves…** in the XS tab
+to change the selection without reopening the file.
 ENDF-6 overlays show the supplied MF=3 tabulations. They do not reconstruct
 resonances. The overlay uses MeV and barns. **Save as…** remembers the
 file, format and selected curves in the named plot configuration. A missing source
 or reaction is reported in the plot window and the spectrum remains usable.
+See [XS plotting notes](doc/xs_plotting.md) for the ENDF and ACE API review.
 
-The Qt plot window places the chart and toolbar on the left. On the right,
-**Plot settings** holds axis scales, ranges, and data inputs. **Data
-modifications** holds multipliers, curve scaling, and the moving average.
+The Qt plot window places the chart and toolbar on the left, with one column
+of controls per tab on the right. **Plot** holds axis scales, ranges, and
+data inputs. **Data** holds multipliers, curve scaling, and the moving average.
 **Appearance** holds titles, fonts, legends, line styles, and the grid.
 Open **XS** for cross sections and **Export** to save figures. Use
 **Legend editor** under **Appearance** to edit saved tally labels in

@@ -1,39 +1,60 @@
-"""Read the IAEA ENDF export format."""
+"""Read IAEA plot exports, ENDF-6 evaluations, and ACE neutron tables."""
 
+import math
 import pathlib
 import re
 
 
-def load_xs_file(path: pathlib.Path) -> dict:
-    """Read active curves from the existing IAEA ENDF export format."""
-    with open(path, "r", encoding="utf-8") as source:
-        content = source.readlines()
+_CURVE_HEADER = re.compile(r"^\s*#?\s*name:\s*(.*?)\s*$", re.IGNORECASE)
+_EXPORT_METADATA = re.compile(r"^(?:[xy]\.axis:|[lw]data:|data\.\.\.)", re.IGNORECASE)
+
+
+def load_xs_file(path: pathlib.Path) -> dict[str, list[list[float]]]:
+    """Read every named dataset in an IAEA Plotter/ZVView text export."""
     curves = {}
-    index = 0
-    while index < len(content):
-        fields = content[index].split()
-        if not fields or fields[0] != "name:":
-            index += 1
-            continue
-        name = " ".join(fields[1:])
-        if not name:
-            raise ValueError("A cross-section curve has no name.")
-        # This export format has seven metadata lines after each active name.
-        index += 8
-        energy, values = [], []
-        while index < len(content) and content[index].strip() != "//":
-            fields = content[index].split()
-            if len(fields) < 2:
-                raise ValueError(f"Invalid data row for {name} at line {index + 1}.")
-            energy.append(float(fields[0]))
-            values.append(float(fields[1]))
-            index += 1
-        if index == len(content) or not energy:
-            raise ValueError(f"Missing data or end marker for {name}.")
-        curves[name] = [energy, values]
-        index += 1
+    name = None
+    with path.open(encoding="utf-8-sig") as source:
+        for number, line in enumerate(source, 1):
+            if header := _CURVE_HEADER.match(line):
+                if name is not None:
+                    raise ValueError(f"Missing end marker for {name} before line {number}.")
+                name = header[1]
+                if not name:
+                    raise ValueError(f"Missing cross-section name at line {number}.")
+                energy, values = [], []
+                continue
+            if name is None:
+                continue
+            text = line.strip()
+            commented = text.startswith("#")
+            fields = text.removeprefix("#").split()
+            if fields == ["//"]:
+                if not energy:
+                    raise ValueError(f"Missing data for {name} at line {number}.")
+                label, occurrence = name, 2
+                while label in curves:
+                    label = f"{name} ({occurrence})"
+                    occurrence += 1
+                curves[label] = [energy, values]
+                name = None
+                continue
+            if (not fields or _EXPORT_METADATA.match(text)
+                    or fields in (["X", "Y"], ["MeV", "barns"])):
+                continue
+            try:
+                x, y = map(float, fields[:2])
+            except ValueError as exc:
+                if commented:
+                    continue
+                raise ValueError(f"Invalid data row for {name} at line {number}.") from exc
+            if not math.isfinite(x) or not math.isfinite(y):
+                raise ValueError(f"Nonfinite data for {name} at line {number}.")
+            energy.append(x)
+            values.append(y)
+    if name is not None:
+        raise ValueError(f"Missing end marker for {name}.")
     if not curves:
-        raise ValueError("No active cross-section curves were found in the file.")
+        raise ValueError("No named cross-section datasets were found in the file.")
     return curves
 
 
@@ -42,7 +63,7 @@ def identify_library(path: pathlib.Path) -> str:
     with path.open("rb") as stream:
         prefix = stream.read(8192)
     lines = prefix.splitlines()
-    if any(line.lstrip().startswith(b"name:") for line in lines):
+    if any(_CURVE_HEADER.match(line.decode("utf-8-sig", errors="replace")) for line in lines):
         return "IAEA"
     if any(line[70:75] == b" 1451" for line in lines):
         return "ENDF-6"

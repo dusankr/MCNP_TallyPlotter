@@ -81,7 +81,7 @@ class PlotControlsTests(unittest.TestCase):
             self.assertNotEqual(second.axes.get_ylim()[1], 22)
             self.assertEqual(
                 [first.controls.tabText(i) for i in range(first.controls.count())],
-                ['Plot settings', 'Data modifications', 'Appearance', 'XS', 'Export'],
+                ['Plot', 'Data', 'Appearance', 'XS', 'Export'],
             )
             for index, field in enumerate(('x_min', 'tally_multiplier', 'leg_pos', 'xs_switch', 'fig_dpi')):
                 self.assertTrue(first.controls.widget(index).isAncestorOf(first.controls.fields[field]))
@@ -122,3 +122,61 @@ class PlotControlsTests(unittest.TestCase):
             second.close()
             app.processEvents()
             self.assertFalse(first.canvas._draw_pending)
+
+
+    def test_choose_and_change_curves_from_iaea_export(self):
+        from PySide6.QtCore import QSettings, Qt
+        from PySide6.QtWidgets import (
+            QApplication, QDialog, QFileDialog, QListWidget, QPushButton, QWidget,
+        )
+
+        from tallyplotter.ui.qt.dialog_history import DialogHistory
+        from tallyplotter.ui.qt.plot_window import PlotWindow
+
+        app = QApplication.instance() or QApplication([
+            'tallyplotter', '-platform', os.environ.get('QT_QPA_PLATFORM', 'offscreen'),
+        ])
+        parent = QWidget()
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            history = QSettings(str(folder / 'folders.ini'), QSettings.Format.IniFormat)
+            parent.history = DialogHistory(history)
+            path = folder / 'xs.txt'
+            path.write_text(
+                '#name: library one\n#data...\n1 2\n2 3\n//\n'
+                'name: library two\n1 8\n2 9\n//\n'
+                '#name: library three\n1 4\n2 5\n//\n', encoding='utf-8',
+            )
+            window = PlotWindow(sample_tallies(), parent, config_path=folder / 'config.toml')
+            window.show()
+
+            def choose(dialog, rows):
+                choices = dialog.findChild(QListWidget)
+                self.assertEqual([choices.item(i).text() for i in range(choices.count())],
+                                 ['library one', 'library two', 'library three'])
+                for i in range(choices.count()):
+                    choices.item(i).setCheckState(
+                        Qt.CheckState.Checked if i in rows else Qt.CheckState.Unchecked
+                    )
+                return QDialog.DialogCode.Accepted
+
+            with patch.object(QFileDialog, 'getOpenFileName', return_value=(str(path), 'Auto detect (*)')), \
+                    patch('tallyplotter.ui.qt.plot_window.file_job', side_effect=lambda owner, label, run: run()), \
+                    patch.object(QDialog, 'exec', new=lambda dialog: choose(dialog, {1, 2})):
+                window._choose_xs()
+            self.assertEqual(window.settings['xs_reactions'], ['library two', 'library three'])
+            self.assertEqual([line.get_label() for line in window.secondary.lines],
+                             ['library two', 'library three'])
+
+            button, = (button for button in window.findChildren(QPushButton)
+                       if button.text() == 'Choose curves…')
+            self.assertTrue(button.isEnabled())
+            with patch.object(QDialog, 'exec', new=lambda dialog: choose(dialog, {0})):
+                button.click()
+            self.assertEqual(window.settings['xs_reactions'], ['library one'])
+            self.assertEqual(list(window.secondary.lines[0].get_ydata()), [2, 3])
+            with patch.object(QDialog, 'exec', return_value=QDialog.DialogCode.Rejected):
+                button.click()
+            self.assertEqual(window.settings['xs_reactions'], ['library one'])
+            window.close()
+            app.processEvents()

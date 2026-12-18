@@ -23,11 +23,18 @@ class CrossSectionReadTests(unittest.TestCase):
         state.start()
         self.addCleanup(state.stop)
 
-    def test_load_multiple_active_curves_without_touching_runtime_state(self):
-        self.path.write_text(xs_export() + '#name: skipped curve\n' + xs_export('Fe-56 total'), encoding='utf-8')
+    def test_reads_commented_and_plain_datasets_without_touching_runtime_state(self):
+        self.path.write_text(
+            '#ZVView-data-copy\n'
+            '#name: Al-27 total\nldata: 2\n#data...\nMeV barns\n1 2\n2 4\n//\n'
+            + xs_export('Fe-56 total')
+            + '#name: Al-27 total\n# 1 3\n# 2 5\n#//\n',
+            encoding='utf-8',
+        )
         self.assertEqual(read_mod.load_xs_file(self.path), {
             'Al-27 total': [[1.0, 2.0], [2.0, 4.0]],
             'Fe-56 total': [[1.0, 2.0], [2.0, 4.0]],
+            'Al-27 total (2)': [[1.0, 2.0], [3.0, 5.0]],
         })
         self.assertEqual(config_mod.xs_data, {'Previous': [[1], [2]]})
 

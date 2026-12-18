@@ -10,7 +10,8 @@ import tomllib
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QInputDialog, QLineEdit,
-    QListWidget, QAbstractItemView, QGroupBox, QLabel, QMainWindow, QMessageBox,
+    QListWidget, QListWidgetItem, QAbstractItemView, QGroupBox, QLabel, QMainWindow,
+    QMessageBox,
     QPushButton, QSplitter, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget,
 )
@@ -113,6 +114,7 @@ class PlotWindow(QMainWindow):
         self.multiplier_path = self.config_path.with_name('multipliers.toml')
         self.settings = default_plot_settings()
         self.cross_sections = {}
+        self._xs_catalog = {}
         self._curve_factors = {}
         self.secondary = None
         self.figure = Figure(layout='constrained')
@@ -130,7 +132,7 @@ class PlotWindow(QMainWindow):
         chart_layout.addWidget(self.canvas, 1)
         chart_layout.addWidget(self.toolbar)
         side = QWidget(split)
-        side.setMinimumWidth(420)
+        side.setMinimumWidth(330)
         layout = QVBoxLayout(side)
         layout.setContentsMargins(2, 4, 4, 4)
         layout.setSpacing(6)
@@ -139,17 +141,24 @@ class PlotWindow(QMainWindow):
         for group, text, action in (
             ('Save figure', 'Save figure…', self.save_figure),
             ('Cross sections', 'Read XS…', self._choose_xs),
-            ('Tally multiplier', 'Edit multiplier presets…', self._edit_multiplier_presets),
+            ('Tally multiplier', 'Edit presets…', self._edit_multiplier_presets),
             ('Tally multiplier', 'Curve scaling…', self._edit_scale_factors),
             ('Legend', 'Legend editor…', self._edit_legend),
             ('Axis and plot titles', 'Edit title presets…', self._edit_title_presets),
         ):
             self.controls.add_action(group, text, action)
+        self._choose_curves_button = self.controls.add_action(
+            'Cross sections', 'Choose curves…', self._change_xs_curves,
+        )
+        self._choose_curves_button.setEnabled(False)
         footer = QGroupBox('Plot and configuration', side)
         footer_layout = QVBoxLayout(footer)
         preset_row = QHBoxLayout()
         preset_label = QLabel('Configuration', footer)
         self.config_choices = QComboBox(footer)
+        self.config_choices.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon,
+        )
         self.config_choices.addItem('Defaults', None)
         self.config_choices.setAccessibleName('Plot configuration')
         preset_label.setBuddy(self.config_choices)
@@ -183,7 +192,7 @@ class PlotWindow(QMainWindow):
         buttons.addWidget(replot)
         buttons.addWidget(close)
         layout.addWidget(footer)
-        split.setSizes([910, 480])
+        split.setSizes([1060, 330])
         split.setStretchFactor(0, 1)
         split.setStretchFactor(1, 0)
         self.setCentralWidget(split)
@@ -213,12 +222,13 @@ class PlotWindow(QMainWindow):
             self._set_tallies_reference(settings)
             titles = self._presets(self.title_path, default_axis_title_presets, axis_title_presets)
             multipliers = load_multiplier_presets(self.multiplier_path)
-            xs, xs_warning = {}, ""
+            catalog, xs, xs_warning = {}, {}, ""
             if settings['xs_switch']:
                 try:
-                    xs = file_job(self, f"Loading cross sections from {settings['xs_dir_path']}",
-                                  lambda: selected_curves(
-                        read_library(settings['xs_dir_path'], settings['xs_format']), settings['xs_reactions']))
+                    catalog, xs = file_job(
+                        self, f"Loading cross sections from {settings['xs_dir_path']}",
+                        lambda: self._read_saved_xs(settings),
+                    )
                 except ValueError as exc:
                     settings['xs_switch'] = False
                     xs_warning = str(exc)
@@ -236,6 +246,8 @@ class PlotWindow(QMainWindow):
             logger.warning("Could not load plot settings from %s: %s", self.config_path, exc)
             self.statusBar().showMessage(f'Could not load plot settings: {exc}')
             return False
+        self._xs_catalog = catalog
+        self._choose_curves_button.setEnabled(bool(catalog))
         self.cross_sections = xs
         self._curve_factors = settings['curve_multipliers'].copy()
         self._draw(settings, spectra)
@@ -355,7 +367,12 @@ class PlotWindow(QMainWindow):
             logger.info('Saved plot configuration "%s" to %s', name, self.config_path)
             self.statusBar().showMessage(f'Saved configuration "{name}".')
 
-    def _choose_xs(self):
+    @staticmethod
+    def _read_saved_xs(settings: dict) -> tuple[dict, dict]:
+        catalog = read_library(settings['xs_dir_path'], settings['xs_format'])
+        return catalog, selected_curves(catalog, settings['xs_reactions'])
+
+    def _choose_xs(self) -> None:
         path = self.settings['xs_dir_path']
         filename, selected_filter = QFileDialog.getOpenFileName(
             self, 'Read cross sections', str(self.history.directory('xs', path if path.is_dir() else path.parent)),
@@ -365,39 +382,62 @@ class PlotWindow(QMainWindow):
             return
         path = Path(filename).resolve()
         try:
-            kind = selected_filter.split()[0] if selected_filter else "IAEA"
+            kind = selected_filter.split()[0] if selected_filter else "Auto"
             if kind == "Auto":
                 kind = identify_library(path)
-            curves = file_job(self, f"Reading {kind} cross sections from {path}",
-                              lambda: read_library(path, kind))
-            names = []
-            if kind != "IAEA":
-                dialog = QDialog(self)
-                dialog.setWindowTitle("Select neutron reactions")
-                dialog.resize(520, 380)
-                layout = QVBoxLayout(dialog)
-                choices = QListWidget(dialog)
-                choices.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-                choices.addItems(list(curves))
-                choices.setCurrentRow(0)
-                layout.addWidget(choices)
-                buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-                buttons.accepted.connect(dialog.accept)
-                buttons.rejected.connect(dialog.reject)
-                layout.addWidget(buttons)
-                if not dialog.exec():
-                    return
-                names = [item.text() for item in choices.selectedItems()]
-                if not names:
-                    return
-                curves = selected_curves(curves, names)
+            catalog = file_job(self, f"Reading {kind} cross sections from {path}",
+                               lambda: read_library(path, kind))
         except (OSError, ValueError) as exc:
             QMessageBox.warning(self, 'Could not read cross sections', str(exc))
             return
-        self.cross_sections = curves
+        current = set(self.cross_sections) if path == self.settings['xs_dir_path'] else set()
+        names = self._pick_xs_curves(catalog, current)
+        if not names:
+            return
+        self._xs_catalog = catalog
+        self._choose_curves_button.setEnabled(True)
+        self.settings.update(xs_dir_path=path, xs_format=kind)
         self.history.remember('xs', path.parent)
-        self.settings.update(xs_dir_path=path, xs_format=kind, xs_reactions=names)
-        logger.info("Loaded %s cross-section curves from %s", len(curves), path)
+        self._apply_xs_curves(names)
+
+    def _pick_xs_curves(self, catalog: dict, current: set[str]) -> list[str]:
+        dialog = QDialog(self)
+        dialog.setWindowTitle('Select cross sections')
+        dialog.resize(650, 400)
+        layout = QVBoxLayout(dialog)
+        choices = QListWidget(dialog)
+        choices.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        checked = current.intersection(catalog) or {next(iter(catalog))}
+        for name in catalog:
+            item = QListWidgetItem(name, choices)
+            item.setToolTip(name)
+            item.setCheckState(Qt.CheckState.Checked if name in checked else Qt.CheckState.Unchecked)
+        layout.addWidget(choices)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, parent=dialog,
+        )
+        confirm = buttons.button(QDialogButtonBox.StandardButton.Ok)
+
+        def checked_names():
+            return [choices.item(row).text() for row in range(choices.count())
+                    if choices.item(row).checkState() == Qt.CheckState.Checked]
+
+        choices.itemChanged.connect(lambda _: confirm.setEnabled(bool(checked_names())))
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        return checked_names() if dialog.exec() else []
+
+    def _change_xs_curves(self) -> None:
+        if self._xs_catalog:
+            names = self._pick_xs_curves(self._xs_catalog, set(self.cross_sections))
+            if names:
+                self._apply_xs_curves(names)
+
+    def _apply_xs_curves(self, names: list[str]) -> None:
+        self.cross_sections = selected_curves(self._xs_catalog, names)
+        self.settings['xs_reactions'] = names
+        logger.info("Selected %s cross-section curves from %s", len(names), self.settings['xs_dir_path'])
         checkbox = self.controls.fields['xs_switch']
         if checkbox.isChecked():
             self._auto_replot()

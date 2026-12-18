@@ -8,7 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import QModelIndex, QThread, Qt, Signal, Slot
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
-    QCheckBox, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QMainWindow,
+    QCheckBox, QFileDialog, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QMainWindow,
     QMessageBox, QPushButton, QTabWidget, QTableView, QVBoxLayout, QWidget,
 )
 
@@ -98,15 +98,18 @@ class MainWindow(QMainWindow):
         self._export = QPushButton('Export tally to XLSX', content)
         self._export.clicked.connect(self.export_checked)
         buttons.addWidget(self._export)
-        self._merge = QPushButton('Merge tallies', content)
+        merge_group = QGroupBox('Tally merge', content)
+        merge_controls = QHBoxLayout(merge_group)
+        self._merge = QPushButton('Merge tallies', merge_group)
         self._merge.clicked.connect(self.merge_checked)
-        buttons.addWidget(self._merge)
-        self._normalize = QCheckBox('Total NPS normalization', content)
-        self._batch = QCheckBox('Batch merge all tallies', content)
+        merge_controls.addWidget(self._merge)
+        self._normalize = QCheckBox('Total NPS normalization', merge_group)
+        self._batch = QCheckBox('Batch merge all tallies', merge_group)
         self._normalize.toggled.connect(self._update_actions)
         self._batch.toggled.connect(self._update_actions)
-        buttons.addWidget(self._normalize)
-        buttons.addWidget(self._batch)
+        merge_controls.addWidget(self._normalize)
+        merge_controls.addWidget(self._batch)
+        buttons.addWidget(merge_group)
         buttons.addStretch()
         layout.addLayout(buttons)
         self._directory = QLabel('Directory: none selected', content)
