@@ -1,11 +1,13 @@
 """Read rectilinear MCNP XDMF/HDF5 meshes and export selected slices."""
 
 import csv
+import json
 import math
 import re
 import xml.etree.ElementTree as ET
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 from typing import NamedTuple
@@ -90,6 +92,11 @@ class Mesh:
     description: MeshDescription = field(default_factory=MeshDescription)
     transformation_matrix: np.ndarray | None = None
     time_total_index: int | None = None
+
+    @property
+    def histories(self) -> int | None:
+        """Reported number of starting histories, when present."""
+        return self.meta.get("histories")
 
     def energy_title(self, label: str) -> str:
         if label == "total":
@@ -178,6 +185,46 @@ def _describe(group, information: dict) -> MeshDescription:
     )
 
 
+def parse_history_count(value: object) -> int:
+    """Convert an exact, positive history count without rounding it."""
+    if isinstance(value, bytes):
+        value = value.decode("ascii")
+    try:
+        number = Decimal(str(value).strip())
+    except InvalidOperation as exc:
+        raise ValueError("Enter a positive whole number of completed histories.") from exc
+    if not number.is_finite() or number <= 0 or number != number.to_integral_value():
+        raise ValueError("Enter a positive whole number of completed histories.")
+    if number > np.iinfo(np.uint64).max:
+        raise ValueError("History count exceeds the supported 64-bit range.")
+    return int(number)
+
+
+def _reported_histories(group, information: dict) -> int | None:
+    keys = ("histories_completed", "number_of_histories", "histories", "nps")
+    current = group
+    while True:
+        for key in keys:
+            value = current.attrs.get(key)
+            if value is None and getattr(current.get(key), "size", None) == 1:
+                value = current[key][()]
+            if value is not None:
+                try:
+                    return parse_history_count(np.asarray(value).item())
+                except ValueError:
+                    continue
+        if current.name == "/":
+            break
+        current = current.parent
+    for key in keys:
+        if key in information:
+            try:
+                return parse_history_count(information[key])
+            except ValueError:
+                continue
+    return None
+
+
 def _read_mesh_meta(
     hdf5_file: Path, group_path: str, information: dict
 ) -> tuple[dict, MeshDescription, np.ndarray | None]:
@@ -206,6 +253,10 @@ def _read_mesh_meta(
             if grid.size != length + 1 or not np.all(grid[1:] > grid[:-1]):
                 raise ValueError(f"Invalid grid_{axis} boundaries for {length} bins")
         meta["mean_shape"] = shape
+        meta["histories"] = _reported_histories(group, information)
+        meta["merge_mode"] = group.attrs.get("tallyplotter_merge_mode", "")
+        if "tallyplotter_inputs" in group.attrs:
+            meta["inputs"] = tuple(map(tuple, json.loads(group.attrs["tallyplotter_inputs"])))
         transform = group["transformation_matrix"][()] if "transformation_matrix" in group else None
         if transform is not None and (
             transform.dtype.kind not in "fiu" or not np.all(np.isfinite(transform))
@@ -335,7 +386,9 @@ def _xdmf_energy_grid_block(
 
 
 def read_meshes(sidecar: Path) -> list[Mesh]:
-    """Resolve time-zero energy hyperslabs and record any time-total index."""
+    """Read XDMF catalogs or standalone HDF5 files produced by history pooling."""
+    if sidecar.suffix.lower() in (".h5", ".hdf5"):
+        return [_read_pooled_mesh(sidecar)]
     try:
         root = ET.parse(sidecar)
     except ET.ParseError as exc:
@@ -660,6 +713,7 @@ def merge_meshes(path: Path, meshes: list[Mesh]) -> Path:
             target = stack.enter_context(h5py.File(hdf, "x"))
             created.append(hdf)
             group = target.create_group(f"/results/mesh_tally/mesh_tally_{first.tally}")
+            group.attrs["tallyplotter_merge_mode"] = "additive"
             for key in ("grid_x", "grid_y", "grid_z", "grid_time", "grid_energy"):
                 group[key] = meta[key]
             if first.transformation_matrix is not None:
@@ -713,3 +767,128 @@ def merge_meshes(path: Path, meshes: list[Mesh]) -> Path:
             entry.unlink(missing_ok=True)
         raise
     return path
+
+
+def _read_pooled_mesh(path: Path) -> Mesh:
+    import h5py
+
+    path = path.resolve()
+    try:
+        with h5py.File(path, "r") as source:
+            if source.attrs.get("tallyplotter_mesh_format") != 1:
+                raise ValueError("This HDF5 file needs an XDMF catalog.")
+            group = source.attrs["mesh_group"]
+            tally = source.attrs["tally"]
+            energies = json.loads(source.attrs["energy_bins"])
+            total_index = int(source.attrs["time_total_index"])
+        meta, description, transform = _read_mesh_meta(path, group, {})
+    except (OSError, KeyError, TypeError) as exc:
+        raise ValueError(f"{path.name}: invalid pooled mesh: {exc}") from exc
+    shape = meta["mean_shape"]
+    if (
+        not isinstance(energies, dict) or not energies
+        or any(not re.fullmatch(r"\d+|total", label) or type(index) is not int
+               or index not in range(shape[0]) for label, index in energies.items())
+        or len(set(energies.values())) != len(energies)
+        or total_index not in {-1, *range(1, shape[1])}
+        or meta["histories"] is None
+    ):
+        raise ValueError(f"{path.name}: invalid bin or history metadata")
+    return Mesh(path, path, group, tally, energies, meta, description, transform,
+                None if total_index == -1 else total_index)
+
+
+def merge_mesh_histories(
+    path: Path, meshes: list[Mesh], counts: dict[tuple[Path, str], int] | None = None
+) -> Mesh:
+    """Pool independent histories into one reloadable HDF5 file."""
+    import h5py
+
+    if len(meshes) < 2:
+        raise ValueError("Select at least two distinct mesh tallies.")
+    first = meshes[0]
+    seen = set()
+    histories = []
+    for mesh in meshes:
+        reason = mismatch(first, mesh)
+        if reason or mesh.tally != first.tally:
+            raise ValueError(f"{mesh.label}: {reason or 'Tally number mismatch'}")
+        for field_name in (
+            "particle", "particle_number", "tally_type", "tally_quantity", "coordinate_system",
+            "multiplicative_factor", "has_collision_binning", "has_dose_response_function",
+            "has_flagged_cells", "has_flagged_surfaces", "has_score_multiplier",
+            "is_isotopic_reaction_rate_tally",
+        ):
+            left = getattr(first.description, field_name)
+            right = getattr(mesh.description, field_name)
+            if left not in (None, "") and right not in (None, "") and left != right:
+                raise ValueError(f"{mesh.label}: {field_name.replace('_', ' ')} mismatch")
+        if mesh.meta.get("merge_mode") == "additive":
+            raise ValueError(f"{mesh.label}: an additive merge cannot be pooled by history.")
+        key = (mesh.source, mesh.group)
+        inputs = set(mesh.meta.get("inputs", ((str(mesh.source.resolve()), mesh.group),)))
+        if seen.intersection(inputs):
+            raise ValueError(f"{mesh.label}: selected meshes share source tallies.")
+        seen.update(inputs)
+        count = mesh.histories or (counts or {}).get(key)
+        if count is None:
+            raise ValueError(f"{mesh.label}: the completed history count is required.")
+        histories.append(parse_history_count(count))
+    total = parse_history_count(sum(histories))
+    weights = [count / total for count in histories]
+    shape = first.meta["mean_shape"]
+    created = False
+    try:
+        with ExitStack() as stack:
+            sources = [stack.enter_context(h5py.File(m.source, "r"))[m.group] for m in meshes]
+            target = stack.enter_context(h5py.File(path, "x"))
+            created = True
+            target.attrs.update({
+                "tallyplotter_mesh_format": 1,
+                "mesh_group": first.group,
+                "tally": first.tally,
+                "energy_bins": json.dumps(first.energies),
+                "time_total_index": first.time_total_index if first.time_total_index is not None else -1,
+            })
+            group = target.create_group(first.group)
+            group.attrs["nps"] = np.uint64(total)
+            group.attrs["tallyplotter_merge_mode"] = "pooled"
+            group.attrs["tallyplotter_inputs"] = json.dumps(sorted(seen))
+            group.attrs["comment"] = f"Pooled {total} histories from {len(meshes)} meshes"
+            for field_name, value in first.description._asdict().items():
+                if field_name not in (
+                    "comment", "total_error", "has_comment_lines", "comment_line_count", "particle_symbol"
+                ) and value is not None and value != "":
+                    group.attrs[field_name] = value
+            for axis in ("x", "y", "z", "time", "energy"):
+                name = f"grid_{axis}"
+                group[name] = first.meta[name]
+            if first.transformation_matrix is not None:
+                group["transformation_matrix"] = first.transformation_matrix
+            means = group.create_dataset("mean", shape, dtype="f8")
+            errors = group.create_dataset("relative_standard_error", shape, dtype="f8")
+            for key in np.ndindex(shape[:3]):
+                # Work on one plane at a time. Use the centered MCNP variance
+                # convention also used for pooling the one-dimensional tallies.
+                mean = np.zeros(shape[3:])
+                for weight, source in zip(weights, sources):
+                    mean += weight * source["mean"][key].astype(float)
+                sigma = np.zeros_like(mean)
+                for weight, source in zip(weights, sources):
+                    value = source["mean"][key].astype(float)
+                    relative = source["relative_standard_error"][key].astype(float)
+                    if not np.all(np.isfinite(value) & np.isfinite(relative) & (relative >= 0)):
+                        raise ValueError("The source contains nonfinite values or invalid relative errors.")
+                    sigma = np.hypot(sigma, weight * (value * relative))
+                    sigma = np.hypot(sigma, math.sqrt(weight / total) * (value - mean))
+                if np.any((mean == 0) & (sigma != 0)):
+                    raise ValueError("A pooled bin is zero with nonzero uncertainty.")
+                relative = np.divide(sigma, abs(mean), out=np.zeros_like(mean), where=mean != 0)
+                if not np.all(np.isfinite(mean) & np.isfinite(relative)):
+                    raise ValueError("A pooled bin exceeds the supported numerical range.")
+                means[key], errors[key] = mean, relative
+        return _read_pooled_mesh(path)
+    except BaseException:
+        if created:
+            path.unlink(missing_ok=True)
+        raise

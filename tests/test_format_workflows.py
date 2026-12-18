@@ -23,6 +23,7 @@ from tallyplotter.io.mesh import (
     calculate_mesh_summary,
     export_csv,
     export_csv_batch,
+    merge_mesh_histories,
     merge_meshes,
     mismatch,
     read_meshes,
@@ -283,6 +284,40 @@ class FormatTests(unittest.TestCase):
         self.assertFalse((self.folder / "bad.r.h5").exists())
 
     @unittest.skipUnless(find_spec("endf"), "endf unavailable")
+    @unittest.skipUnless(find_spec("h5py"), "h5py is not installed")
+    def test_pool_mesh_histories_and_reopen_standalone_result(self):
+        import h5py
+
+        a = fixture_mesh(self.folder, "left")
+        b = fixture_mesh(self.folder, "right", scale=3)
+        with h5py.File(a.source, "r+") as source:
+            source.attrs["number_of_histories"] = 25
+        a = read_meshes(a.sidecar)[0]
+        self.assertEqual(a.histories, 25)
+        out = self.folder / "pooled.h5"
+        with self.assertRaisesRegex(ValueError, "history count"):
+            merge_mesh_histories(out, [a, b])
+        self.assertFalse(out.exists())
+
+        result = merge_mesh_histories(out, [a, b], {(b.source, b.group): 75})
+        self.assertEqual(result.source, result.sidecar)
+        self.assertFalse(out.with_suffix(".xdmf").exists())
+        reopened, = read_meshes(out)
+        self.assertEqual(reopened.histories, 100)
+        self.assertEqual(reopened.description.particle, a.description.particle)
+        self.assertIsNone(reopened.description.total_error)
+        np.testing.assert_array_equal(reopened.transformation_matrix, a.transformation_matrix)
+        with h5py.File(out, "r") as source:
+            group = source[reopened.group]
+            value, error = group["mean"][0, 0, 0, 0, 0], group["relative_standard_error"][0, 0, 0, 0, 0]
+        second_moment = (25 * (1 + 25 * .1**2) + 75 * (3**2 + 75 * .3**2)) / 100
+        self.assertAlmostEqual(value, 2.5)
+        self.assertAlmostEqual(error, ((second_moment - value**2) / 100)**.5 / value)
+        with self.assertRaisesRegex(ValueError, "share source tallies"):
+            merge_mesh_histories(self.folder / "duplicate.h5", [reopened, a])
+        with self.assertRaises(FileExistsError):
+            merge_mesh_histories(out, [a, b], {(b.source, b.group): 75})
+
     def test_endf_and_ace_numbers_saved_choices(self):
         def record(values, mat, mf, mt):
             return "".join(f"{v:>11}" for v in values).ljust(66) + f"{mat:4}{mf:2}{mt:3}    1\n"
@@ -336,6 +371,41 @@ class FormatTests(unittest.TestCase):
         self.assertFalse(any("MT 301 " in k for k in curves))
 
     @unittest.skipUnless(find_spec("PySide6") and find_spec("h5py"), "Qt and h5py required")
+    @unittest.skipUnless(find_spec("PySide6") and find_spec("h5py"), "Qt or h5py unavailable")
+    def test_pool_action_adds_hdf5_to_catalog(self):
+        from PySide6.QtCore import QSettings
+        from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QWidget
+
+        from tallyplotter.ui.qt.dialog_history import DialogHistory
+        from tallyplotter.ui.qt.mesh_window import MeshTab
+
+        app = QApplication.instance() or QApplication(
+            ["tests", "-platform", os.environ.get("QT_QPA_PLATFORM", "offscreen")]
+        )
+        parent = QWidget()
+        self.addCleanup(parent.close)
+        history = DialogHistory(QSettings(str(self.folder / "dirs.ini"), QSettings.Format.IniFormat))
+        catalog = MeshTab(history, parent)
+        a = fixture_mesh(self.folder, "a")
+        b = fixture_mesh(self.folder, "b", scale=2)
+        path = self.folder / "combined.h5"
+        with patch("tallyplotter.ui.qt.mesh_window.file_job",
+                   side_effect=lambda parent, label, run: run()), patch.object(
+            QInputDialog, "getText", side_effect=[("10", True), ("30", True)]
+        ), patch.object(QFileDialog, "getSaveFileName", return_value=(str(path), "")):
+            catalog.add_files([a.sidecar, b.sidecar])
+            catalog.toggle_all()
+            catalog.pool_histories()
+        self.assertEqual(catalog.table.rowCount(), 3)
+        pooled = next(mesh for mesh in catalog.meshes if mesh.source == path)
+        self.assertEqual(pooled.histories, 40)
+        catalog.clear()
+        with patch("tallyplotter.ui.qt.mesh_window.file_job",
+                   side_effect=lambda parent, label, run: run()):
+            catalog.add_files([path])
+        self.assertEqual(catalog.meshes[0].histories, 40)
+        app.processEvents()
+
     def test_mesh_viewer_history_and_toolbar(self):
         from PySide6.QtCore import QSettings, Qt
         from PySide6.QtWidgets import (
@@ -467,7 +537,7 @@ class FormatTests(unittest.TestCase):
         window = PlotWindow(sample_tallies(), parent, use_saved_config=False, config_path=config)
         self.addCleanup(window.close)
         self.assertFalse(window.cross_sections)
-        window.reload_settings()
+        window.config_choices.activated.emit(window.config_choices.findText("Legacy settings"))
         self.assertEqual(list(window.secondary.lines[0].get_ydata()), [9, 8])
         settings["xs_reactions"] = ["absent reaction"]
         save_settings(config, settings)

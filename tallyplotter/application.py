@@ -28,7 +28,7 @@ class TallyCollection:
     def __init__(self, legend_path: Path | None = None) -> None:
         self.directory: Path | None = None
         self._tallies: dict[str, Tally] = {}
-        self._legend_path = legend_path if legend_path is not None else Path.cwd() / LEGEND_FILENAME
+        self.legend_path = legend_path if legend_path is not None else Path.cwd() / LEGEND_FILENAME
         self._labels: dict[str, str] = {}
 
     @property
@@ -42,11 +42,17 @@ class TallyCollection:
         self._tallies.clear()
         error = None
         try:
-            self._labels = read_labels(self._legend_path)
+            self._labels = read_labels(self.legend_path)
         except (OSError, ValueError) as exc:
-            error = f'Could not read {self._legend_path}: {exc}'
+            error = f'Could not read {self.legend_path}: {exc}'
         self.add_tallies(result.tallies)
         return error
+
+    def reload_labels(self) -> None:
+        """Refresh saved labels for the loaded tallies."""
+        self._labels = read_labels(self.legend_path)
+        for tally_id, tally in self._tallies.items():
+            tally.legend_name = self._labels.get(tally_id, tally_id)
 
     def add_tallies(self, tallies: dict[str, Tally]) -> None:
         """Add new tallies with their saved labels or IDs as defaults."""
@@ -65,7 +71,7 @@ class TallyCollection:
     def set_legend(self, tally_id: str, name: str) -> None:
         """Persist the label before changing the loaded tally."""
         tally = self.tally(tally_id)
-        label = write_label(self._legend_path, tally_id, name)
+        label = write_label(self.legend_path, tally_id, name)
         self._labels[tally_id] = label
         tally.legend_name = label
 

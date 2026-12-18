@@ -9,8 +9,9 @@ import tomllib
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QInputDialog, QLineEdit,
-    QListWidget, QAbstractItemView, QGroupBox, QMainWindow, QMessageBox, QPushButton, QSplitter, QTableWidget,
+    QComboBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QInputDialog, QLineEdit,
+    QListWidget, QAbstractItemView, QGroupBox, QLabel, QMainWindow, QMessageBox,
+    QPushButton, QSplitter, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget,
 )
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
@@ -21,7 +22,13 @@ from modules.curve_scaling_mod import validate_curve_multipliers
 from modules.tally_data import Tally
 from tallyplotter.io.cross_sections import identify_library, read_library, selected_curves
 from tallyplotter.ui.qt.file_job import file_job
-from tallyplotter.io.plot_settings import default_plot_settings, load_settings, parse_settings, save_settings
+from tallyplotter.io.legends import (
+    LEGEND_FILENAME, read_labels, read_legend_document, validate_legend_document,
+)
+from tallyplotter.io.plot_settings import (
+    TOML_TO_SETTINGS, default_plot_settings, load_settings_document, parse_settings,
+    plot_presets, save_plot_preset, validate_settings_document,
+)
 from tallyplotter.io.presets import (
     axis_title_presets, default_axis_title_presets, default_multiplier_document,
     load_multiplier_presets, multiplier_presets,
@@ -86,9 +93,12 @@ class PlotToolbar(NavigationToolbar2QT):
 class PlotWindow(QMainWindow):
     """Display and configure spectra for the selected tally IDs."""
 
+    legend_changed = Signal()
+
     def __init__(
         self, tallies: Mapping[str, Tally], parent: QWidget, *,
         use_saved_config: bool = False, config_path: Path | None = None,
+        legend_path: Path | None = None,
     ) -> None:
         super().__init__(parent, Qt.WindowType.Window)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
@@ -97,6 +107,8 @@ class PlotWindow(QMainWindow):
         self.history = getattr(parent, "history", None) or DialogHistory()
         self.tallies = dict(tallies)
         self.config_path = config_path or Path.cwd() / 'config.toml'
+        self.legend_path = legend_path or self.config_path.with_name(LEGEND_FILENAME)
+        self._current_preset = '' if use_saved_config else None
         self.title_path = self.config_path.with_name('axis_titles.toml')
         self.multiplier_path = self.config_path.with_name('multipliers.toml')
         self.settings = default_plot_settings()
@@ -127,16 +139,38 @@ class PlotWindow(QMainWindow):
         for group, text, action in (
             ('Save figure', 'Save figure…', self.save_figure),
             ('Cross sections', 'Read XS…', self._choose_xs),
-            ('Configuration', 'Edit configuration…', self._edit_config),
-            ('Configuration', 'Reload settings', self.reload_settings),
-            ('Configuration', 'Save settings', self.save_settings),
             ('Tally multiplier', 'Edit multiplier presets…', self._edit_multiplier_presets),
             ('Tally multiplier', 'Curve scaling…', self._edit_scale_factors),
+            ('Legend', 'Legend editor…', self._edit_legend),
             ('Axis and plot titles', 'Edit title presets…', self._edit_title_presets),
         ):
             self.controls.add_action(group, text, action)
-        footer = QGroupBox('Replot', side)
-        buttons = QHBoxLayout(footer)
+        footer = QGroupBox('Plot and configuration', side)
+        footer_layout = QVBoxLayout(footer)
+        preset_row = QHBoxLayout()
+        preset_label = QLabel('Configuration', footer)
+        self.config_choices = QComboBox(footer)
+        self.config_choices.addItem('Defaults', None)
+        self.config_choices.setAccessibleName('Plot configuration')
+        preset_label.setBuddy(self.config_choices)
+        self.config_choices.activated.connect(self._choose_configuration)
+        preset_row.addWidget(preset_label)
+        preset_row.addWidget(self.config_choices, 1)
+        footer_layout.addLayout(preset_row)
+
+        config_actions = QHBoxLayout()
+        for label, action in (
+            ('Save as…', self.save_settings),
+            ('Reload settings', self.reload_settings),
+            ('Edit TOML…', self._edit_config),
+        ):
+            button = QPushButton(label, footer)
+            button.clicked.connect(action)
+            config_actions.addWidget(button)
+        footer_layout.addLayout(config_actions)
+
+        buttons = QHBoxLayout()
+        footer_layout.addLayout(buttons)
         auto = self.controls.fields['Auto replot']
         replot = QPushButton('Replot', footer)
         replot.clicked.connect(self.replot)
@@ -154,7 +188,7 @@ class PlotWindow(QMainWindow):
         split.setStretchFactor(1, 0)
         self.setCentralWidget(split)
         self.controls.changed.connect(self._auto_replot)
-        if not self._load_preferences(use_saved_config):
+        if not self._apply_configuration(self._current_preset):
             message = self.statusBar().currentMessage()
             self.controls.show_settings(self.settings, default_axis_title_presets(), {})
             self.replot()
@@ -175,10 +209,7 @@ class PlotWindow(QMainWindow):
 
     def _load_preferences(self, use_saved: bool, supplied: dict | None = None) -> bool:
         try:
-            settings = supplied if supplied is not None else (
-                load_settings(self.config_path) if use_saved and self.config_path.exists()
-                else default_plot_settings()
-            )
+            settings = supplied if supplied is not None else default_plot_settings()
             self._set_tallies_reference(settings)
             titles = self._presets(self.title_path, default_axis_title_presets, axis_title_presets)
             multipliers = load_multiplier_presets(self.multiplier_path)
@@ -214,9 +245,47 @@ class PlotWindow(QMainWindow):
             self.statusBar().showMessage(xs_warning)
         return True
 
+    def _show_configurations(self, document: dict) -> None:
+        presets = plot_presets(document)
+        self.config_choices.clear()
+        self.config_choices.addItem('Defaults', None)
+        if any(keys[0] in document for keys in TOML_TO_SETTINGS):
+            self.config_choices.addItem('Legacy settings', '')
+        for name in sorted(presets, key=str.casefold):
+            self.config_choices.addItem(name, name)
+        index = self.config_choices.findData(self._current_preset)
+        self.config_choices.setCurrentIndex(max(index, 0))
+
+    def _apply_configuration(self, name: str | None) -> bool:
+        try:
+            document = load_settings_document(self.config_path)
+            if name is None:
+                settings = default_plot_settings()
+            elif name == '':
+                settings = parse_settings(document)
+            else:
+                settings = parse_settings(plot_presets(document)[name])
+            # Validate names even when loading defaults or the legacy section.
+            plot_presets(document)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            logger.warning("Could not read plot configuration %s: %s", self.config_path, exc)
+            self.statusBar().showMessage(f'Could not load plot settings: {exc}')
+            return False
+        if not self._load_preferences(name is not None, settings):
+            return False
+        self._current_preset = name
+        self._show_configurations(document)
+        return True
+
+    def _choose_configuration(self, index: int) -> None:
+        if not self._apply_configuration(self.config_choices.itemData(index)):
+            self.config_choices.setCurrentIndex(max(
+                self.config_choices.findData(self._current_preset), 0,
+            ))
+
     def reload_settings(self) -> None:
-        """Reload TOML preferences and presets, keeping the last valid plot on failure."""
-        self._load_preferences(True)
+        """Reload the selected configuration and its title and multiplier presets."""
+        self._apply_configuration(self._current_preset)
 
     def _auto_replot(self):
         if self.controls.fields['Auto replot'].isChecked():
@@ -258,17 +327,33 @@ class PlotWindow(QMainWindow):
             self.settings[f'{key}_min'], self.settings[f'{key}_max'] = limits
 
     def save_settings(self) -> None:
-        """Save this window's validated preferences to the shared TOML file."""
+        """Save the current plot controls as a named configuration."""
         try:
             settings = self._draft()
             prepare_spectra(self.tallies, settings)
-            save_settings(self.config_path, settings)
+            document = load_settings_document(self.config_path)
+            presets = plot_presets(document)
+            name, accepted = QInputDialog.getText(
+                self, 'Save plot configuration', 'Configuration name:',
+                text=self._current_preset or '',
+            )
+            if not accepted:
+                return
+            name = name.strip()
+            exists = name in presets
+            if exists and QMessageBox.question(
+                self, 'Replace plot configuration?', f'Replace the configuration "{name}"?',
+            ) != QMessageBox.StandardButton.Yes:
+                return
+            save_plot_preset(self.config_path, name, settings, replace=exists)
+            self._current_preset = name
+            self._show_configurations(load_settings_document(self.config_path))
         except (OSError, ValueError) as exc:
             logger.warning("Could not save %s: %s", self.config_path, exc)
             QMessageBox.warning(self, 'Could not save settings', str(exc))
         else:
-            logger.info("Saved plot settings to %s", self.config_path)
-            self.statusBar().showMessage(f'Saved {self.config_path.name}.')
+            logger.info('Saved plot configuration "%s" to %s', name, self.config_path)
+            self.statusBar().showMessage(f'Saved configuration "{name}".')
 
     def _choose_xs(self):
         path = self.settings['xs_dir_path']
@@ -376,12 +461,31 @@ class PlotWindow(QMainWindow):
         self._edit_toml(self.multiplier_path, default_multiplier_document, multiplier_presets)
 
     def _edit_config(self):
-        self._edit_toml(self.config_path, dict, parse_settings)
+        self._edit_toml(self.config_path, dict, validate_settings_document)
 
-    def _edit_toml(self, path, defaults, validator):
+    def _edit_legend(self):
+        def apply_labels():
+            labels = read_labels(self.legend_path)
+            for tally_id, tally in self.tallies.items():
+                tally.legend_name = labels.get(tally_id, tally_id)
+            self.legend_changed.emit()
+            self._auto_replot()
+
+        def defaults():
+            document = read_legend_document(self.legend_path)
+            labels = document.setdefault('legend', {})
+            if isinstance(labels, dict):
+                for tally_id, tally in self.tallies.items():
+                    labels.setdefault(tally_id, tally.legend_name)
+            return document
+
+        self._edit_toml(self.legend_path, defaults, validate_legend_document, apply_labels)
+
+
+    def _edit_toml(self, path, defaults, validator, on_saved=None):
         try:
             initial = path.read_text(encoding='utf-8') if path.exists() else tomli_w.dumps(defaults())
-        except (OSError, UnicodeError) as exc:
+        except (OSError, ValueError) as exc:
             QMessageBox.warning(self, 'Could not open settings', str(exc))
             return
         while True:
@@ -401,7 +505,9 @@ class PlotWindow(QMainWindow):
                 initial = content
                 continue
             logger.info("Saved %s", path)
-            if path == self.config_path:
+            if on_saved is not None:
+                on_saved()
+            elif path == self.config_path:
                 self.reload_settings()
             else:
                 self._load_preferences(False, deepcopy(self._draft_or_applied()))

@@ -10,7 +10,8 @@ import tomli_w
 LEGEND_FILENAME = 'legend.toml'
 
 
-def _read_document(path: Path) -> dict:
+def read_legend_document(path: Path) -> dict:
+    """Read the primary legend file or its legacy predecessor."""
     legacy = path.with_name('config_legend')
     if not path.exists() and path.name == LEGEND_FILENAME and legacy.is_file():
         path = legacy
@@ -28,9 +29,16 @@ def _labels(document: dict) -> dict[str, str]:
     return labels
 
 
+def validate_legend_document(document: dict) -> None:
+    """Require nonempty string labels when editing the whole legend file."""
+    if any(not isinstance(label, str) or not label.strip()
+           for label in _labels(document).values()):
+        raise ValueError("Each legend label must be a nonempty string.")
+
+
 def read_labels(path: Path) -> dict[str, str]:
     """Read saved labels, falling back to the old config filename if needed."""
-    return {key: name for key, name in _labels(_read_document(path)).items()
+    return {key: name for key, name in _labels(read_legend_document(path)).items()
             if isinstance(name, str) and name.strip()}
 
 
@@ -39,7 +47,7 @@ def write_label(path: Path, tally_id: str, name: str) -> str:
     label = name.strip()
     if not label:
         raise ValueError('Legend description cannot be empty.')
-    document = _read_document(path)
+    document = read_legend_document(path)
     labels = _labels(document)
     labels[tally_id] = label
     document['legend'] = labels

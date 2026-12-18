@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QMainWindow,
@@ -40,8 +41,10 @@ from tallyplotter.io.mesh import (
     calculate_mesh_summary,
     export_csv,
     export_csv_batch,
+    merge_mesh_histories,
     merge_meshes,
     mismatch,
+    parse_history_count,
     read_meshes,
     read_slice,
 )
@@ -117,6 +120,7 @@ class MeshTab(QWidget):
             "Tally type",
             "Tally quantity",
             "Description",
+            "Histories (NPS)",
         )
         self.table = QTableWidget(0, len(columns), self)
         self.table.setHorizontalHeaderLabels(columns)
@@ -131,10 +135,11 @@ class MeshTab(QWidget):
         layout.addWidget(self.table)
         bar = QHBoxLayout()
         layout.addLayout(bar)
-        _button(bar, "Add XDMF files…", self.choose_files)
+        _button(bar, "Add mesh files…", self.choose_files)
         _button(bar, "Check / uncheck all meshes", self.toggle_all)
         _button(bar, "Plot selected", self.plot)
         _button(bar, "Merge selected…", self.merge)
+        _button(bar, "Pool histories…", self.pool_histories)
         _button(bar, "Clear catalog", self.clear)
         bar.addStretch()
 
@@ -188,6 +193,7 @@ class MeshTab(QWidget):
             desc.tally_type,
             desc.tally_quantity,
             " ".join(desc.comment.splitlines()),
+            str(mesh.histories) if mesh.histories is not None else None,
         )
         for column, value in enumerate(fields, 1):
             item = QTableWidgetItem()
@@ -216,27 +222,30 @@ class MeshTab(QWidget):
         except ValueError as exc:
             QMessageBox.warning(self, "Mesh catalogs", str(exc))
             return
+        self._add_meshes(found)
+        if found:
+            self.history.remember("mesh", found[-1].sidecar.parent)
+        if errors:
+            QMessageBox.warning(self, "Skipped mesh files", "\n".join(errors))
+
+    def _add_meshes(self, meshes: list[Mesh]) -> None:
         known = {(m.sidecar, m.tally) for m in self.meshes}
         self.table.setSortingEnabled(False)
         try:
-            for mesh in found:
+            for mesh in meshes:
                 if (mesh.sidecar, mesh.tally) not in known:
                     self.meshes.append(mesh)
                     self._add_row(mesh)
                     known.add((mesh.sidecar, mesh.tally))
         finally:
             self.table.setSortingEnabled(True)
-        if found:
-            self.history.remember("mesh", found[-1].sidecar.parent)
-        if errors:
-            QMessageBox.warning(self, "Skipped mesh files", "\n".join(errors))
 
     def choose_files(self):
         names, _ = QFileDialog.getOpenFileNames(
             self,
-            "Select XDMF catalogs",
+            "Select mesh catalogs or pooled HDF5 files",
             str(self.history.directory("mesh")),
-            "XDMF (*.xdmf *.xmf);;All files (*)",
+            "Mesh files (*.xdmf *.xmf *.h5 *.hdf5);;All files (*)",
         )
         if names:
             self.add_files([Path(n).resolve() for n in names])
@@ -305,6 +314,51 @@ class MeshTab(QWidget):
             logger.info("Saved merged mesh pair to %s and %s", path, path.with_suffix(".r.h5"))
             self.history.remember("mesh_merge", path.parent)
             self.add_files([path])
+
+    def pool_histories(self) -> None:
+        """Combine the checked runs and add their pooled HDF5 result to the catalog."""
+        meshes = self.selected()
+        if len(meshes) < 2:
+            QMessageBox.information(self, "Pool histories", "Check at least two mesh tallies.")
+            return
+        counts = {}
+        for mesh in meshes:
+            if mesh.histories is not None:
+                continue
+            if mesh.meta.get("merge_mode") == "additive":
+                QMessageBox.warning(self, "Pool histories",
+                                    f"{mesh.label}: an additive merge has no pooled history count.")
+                return
+            while True:
+                value, ok = QInputDialog.getText(
+                    self, "Completed histories", f"{mesh.label}\nEnter its completed NPS:"
+                )
+                if not ok:
+                    return
+                try:
+                    counts[mesh.source, mesh.group] = parse_history_count(value)
+                except ValueError as exc:
+                    QMessageBox.warning(self, "Completed histories", str(exc))
+                else:
+                    break
+        directory = self.history.directory("mesh_merge", meshes[0].sidecar.parent)
+        name, _ = QFileDialog.getSaveFileName(
+            self, "Save pooled mesh", str(directory / "pooled.h5"), "HDF5 (*.h5 *.hdf5)"
+        )
+        if not name:
+            return
+        path = Path(name).resolve()
+        if path.suffix.lower() not in (".h5", ".hdf5"):
+            path = Path(str(path) + ".h5")
+        try:
+            mesh = file_job(self, f"Pooling {len(meshes)} mesh tallies",
+                            partial(merge_mesh_histories, path, meshes, counts))
+        except ValueError as exc:
+            QMessageBox.warning(self, "Pool histories", str(exc))
+            return
+        self._add_meshes([mesh])
+        self.history.remember("mesh_merge", path.parent)
+        logger.info("Saved %s pooled histories to %s", mesh.histories, path)
 
 
 class MeshToolbar(NavigationToolbar2QT):

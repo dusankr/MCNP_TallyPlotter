@@ -11,7 +11,10 @@ from unittest.mock import patch
 from matplotlib.figure import Figure
 
 from modules.tally_data import Tally
-from tallyplotter.io.plot_settings import default_plot_settings, load_settings, save_settings
+from tallyplotter.io.plot_settings import (
+    default_plot_settings, load_settings, load_settings_document, parse_settings,
+    plot_presets, save_settings,
+)
 from tallyplotter.plotting.spectrum import prepare_spectra, render_spectra
 
 
@@ -46,7 +49,7 @@ class RenderControlsTests(unittest.TestCase):
 @unittest.skipUnless(importlib.util.find_spec('PySide6'), 'PySide6 is not installed')
 class PlotControlsTests(unittest.TestCase):
     def test_saved_settings_manual_replot_and_export_are_isolated(self):
-        from PySide6.QtWidgets import QApplication, QFileDialog, QWidget
+        from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QPushButton, QWidget
         from tallyplotter.ui.qt.plot_window import PlotWindow
 
         app = QApplication.instance() or QApplication([
@@ -76,8 +79,34 @@ class PlotControlsTests(unittest.TestCase):
             self.assertIn('moving average', first.axes.lines[0].get_label())
             self.assertEqual(first.axes.get_ylim()[1], 22)
             self.assertNotEqual(second.axes.get_ylim()[1], 22)
-            first.save_settings()
-            self.assertEqual(load_settings(path)['y_max'], 22)
+            self.assertEqual(
+                [first.controls.tabText(i) for i in range(first.controls.count())],
+                ['Plot settings', 'Data modifications', 'Appearance', 'XS', 'Export'],
+            )
+            for index, field in enumerate(('x_min', 'tally_multiplier', 'leg_pos', 'xs_switch', 'fig_dpi')):
+                self.assertTrue(first.controls.widget(index).isAncestorOf(first.controls.fields[field]))
+            with patch.object(QInputDialog, 'getText', return_value=('Comparison run', True)):
+                first.save_settings()
+            document = load_settings_document(path)
+            preset = plot_presets(document)['Comparison run']
+            self.assertEqual(parse_settings(preset)['y_max'], 22)
+            self.assertIsNone(load_settings(path)['y_max'])
+            index = second.config_choices.findText('Comparison run')
+            if index < 0:
+                second.reload_settings()
+                index = second.config_choices.findText('Comparison run')
+            self.assertGreater(index, 0)
+            second.config_choices.activated.emit(index)
+            self.assertEqual(second.axes.get_ylim()[1], 22)
+            self.assertEqual(second.settings['moving_average_mode'], 'average')
+            self.assertEqual(second.settings['curve_multipliers'], {'source': 2.})
+
+            editor, = (button for button in second.findChildren(QPushButton)
+                       if button.text() == 'Legend editor…')
+            with patch.object(QInputDialog, 'getMultiLineText',
+                              return_value=('[legend]\nsource = "Reference"\n', True)):
+                editor.click()
+            self.assertIn('Reference', second.axes.lines[0].get_label())
             path.write_text('[broken', encoding='utf-8')
             first.reload_settings()
             self.assertEqual(first.axes.get_ylim()[1], 22)

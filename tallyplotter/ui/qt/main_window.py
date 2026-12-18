@@ -95,8 +95,6 @@ class MainWindow(QMainWindow):
         self._plot = QPushButton('Plot data', content)
         self._plot.clicked.connect(self.open_plot)
         buttons.addWidget(self._plot)
-        self._saved_config = QCheckBox('Use saved config', content)
-        buttons.addWidget(self._saved_config)
         self._export = QPushButton('Export tally to XLSX', content)
         self._export.clicked.connect(self.export_checked)
         buttons.addWidget(self._export)
@@ -241,9 +239,19 @@ class MainWindow(QMainWindow):
         if tally_ids:
             window = PlotWindow(
                 {key: self._collection.tally(key) for key in tally_ids}, self,
-                use_saved_config=self._saved_config.isChecked(),
+                legend_path=self._collection.legend_path,
             )
+            window.legend_changed.connect(self._refresh_legends)
             window.show()
+
+    @Slot()
+    def _refresh_legends(self) -> None:
+        try:
+            self._collection.reload_labels()
+        except (OSError, ValueError) as exc:
+            self._show_legend_error(str(exc))
+            return
+        self._model.reload(self._model.checked_ids())
 
     @Slot()
     def merge_checked(self) -> None:

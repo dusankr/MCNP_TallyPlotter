@@ -1,6 +1,7 @@
 """Read and write plot preferences without application or GUI state."""
 
 import pathlib
+import tempfile
 import tomllib
 
 import tomli_w
@@ -278,15 +279,62 @@ def parse_settings(toml_data: dict) -> dict:
     return loaded
 
 
-def save_settings(path: pathlib.Path, settings: dict) -> None:
-    """Save configuration to TOML file."""
-    toml_data = _settings_to_toml(settings)
-    target = pathlib.Path(path)
-    temporary = target.with_name(target.name + '.tmp')
+def load_settings_document(path: pathlib.Path) -> dict:
+    """Read a settings document, treating a missing file as empty."""
     try:
-        with open(temporary, "wb") as f:
-            tomli_w.dump(toml_data, f)
-        temporary.replace(target)
+        with path.open("rb") as source:
+            return tomllib.load(source)
+    except FileNotFoundError:
+        return {}
+
+
+def plot_presets(document: dict) -> dict:
+    """Return the named configurations stored alongside the legacy settings."""
+    presets = document.get("plot_presets", {})
+    if not isinstance(presets, dict) or any(
+        not name.strip() or not isinstance(settings, dict) for name, settings in presets.items()
+    ):
+        raise ValueError("plot_presets must contain named configuration tables.")
+    return presets
+
+
+def validate_settings_document(document: dict) -> None:
+    """Validate both existing preferences and named configurations."""
+    parse_settings(document)
+    for settings in plot_presets(document).values():
+        parse_settings(settings)
+
+
+def save_plot_preset(path: pathlib.Path, name: str, settings: dict, *, replace: bool = False) -> None:
+    """Store one named configuration without changing other settings."""
+    name = name.strip()
+    if not name:
+        raise ValueError("Enter a configuration name.")
+    document = load_settings_document(path)
+    presets = plot_presets(document)
+    if name in presets and not replace:
+        raise FileExistsError(f'A plot configuration named "{name}" already exists.')
+    presets[name] = _settings_to_toml(settings)
+    document["plot_presets"] = presets
+    _write_settings_document(path, document)
+
+
+def save_settings(path: pathlib.Path, settings: dict) -> None:
+    """Update the legacy defaults while preserving named configurations."""
+    path = pathlib.Path(path)
+    document = load_settings_document(path)
+    for section, values in _settings_to_toml(settings).items():
+        document[section] = values
+    _write_settings_document(path, document)
+
+
+def _write_settings_document(path: pathlib.Path, document: dict) -> None:
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, mode="wb", delete=False) as stream:
+            temporary = pathlib.Path(stream.name)
+            tomli_w.dump(document, stream)
+        temporary.replace(path)
     finally:
-        if temporary.exists():
-            temporary.unlink()
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)

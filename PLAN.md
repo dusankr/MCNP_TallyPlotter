@@ -149,6 +149,10 @@ Configuration and Plot settings tabs, and can calculate a mesh-wide bin
 summary on demand. A future viewer tab can cover 3D
 visualization once representative files and display requirements are available.
 
+**TODO: Older mesh formats.** Add readers for legacy FMESH and TMESH files.
+Use representative files to verify the geometry, energy and time bins,
+values, errors, and completed history counts before adding them to the catalog.
+
 MCTAL and fmesh can proceed independently once the shared boundaries are established.
 
 ## Parser and format validation

@@ -33,20 +33,18 @@ class PlotControls(QTabWidget):
         self.title_presets = {}
         self.multiplier_presets = {}
 
-        settings = QWidget(self)
-        columns = QHBoxLayout(settings)
-        columns.setContentsMargins(4, 4, 4, 4)
-        columns.setSpacing(6)
-        left = self._column(columns)
-        right = self._column(columns)
-        self.addTab(settings, 'Plot settings')
+        main, limits_panel = self._tab('Plot settings', 2)
+        data, average = self._tab('Data modifications', 2)
+        titles, style = self._tab('Appearance', 2)
+        xs, = self._tab('XS', 1)
+        export, = self._tab('Export', 1)
 
-        form = self._group(left, 'Axis scale')
+        form = self._group(main, 'Axis scale')
         for axis in ('x', 'y', 'y2'):
             self.choice(form, f'{axis}_scale', f'{axis.upper()} axis',
                         [('Linear', 'linear'), ('Log', 'log')])
 
-        form = self._group(left, 'Data input')
+        form = self._group(main, 'Data input')
         self.check(form, 'data_var', 'Normalize per MeV')
         self.check(form, 'error_bar', 'Error bars')
         self.check(form, 'first_bin', 'Show first bin')
@@ -55,22 +53,22 @@ class PlotControls(QTabWidget):
         self.fields['ratio'].setAccessibleName('Ratio reference')
         self.check(form, 'ratio_reference_line', 'Ideal ratio line (y = 1)')
 
-        form = self._group(left, 'Legend')
+        form = self._group(style, 'Legend')
         self.choice(form, 'leg_pos', 'Position', [
             (value, value) for value in sorted(ENUM_SETTINGS['leg_pos'])
         ])
         self.entry(form, 'leg_size', 'Font size')
 
-        form = self._group(left, 'Axis fonts')
+        form = self._group(style, 'Axis fonts')
         self.entry(form, 'ax_label_size', 'Label size')
         self.entry(form, 'tics_size', 'Tick size')
 
-        form = self._group(left, 'Grid')
+        form = self._group(style, 'Grid')
         self.check(form, 'grid_switch', 'Show grid')
         for key, label in (('grid_opt', 'Ticks'), ('grid_ax', 'Axes')):
             self.choice(form, key, label, [(value, value) for value in sorted(ENUM_SETTINGS[key])])
 
-        form = self._group(left, 'Save figure')
+        form = self._group(export, 'Save figure')
         dimensions = QHBoxLayout()
         for key, label in (('fig_x_dimension', 'W'), ('fig_y_dimension', 'H')):
             field = self._text_entry(key)
@@ -81,13 +79,11 @@ class PlotControls(QTabWidget):
             dimensions.addWidget(field, 1)
         form.addRow('Size (cm)', dimensions)
         self.entry(form, 'fig_dpi', 'DPI')
-        left.addStretch()
 
-        form = self._group(right, 'Cross sections')
+        form = self._group(xs, 'Cross sections')
         self.check(form, 'xs_switch', 'Show cross sections')
-        self._group(right, 'Configuration')
 
-        form = self._group(right, 'Axis limits')
+        form = self._group(limits_panel, 'Axis limits')
         limits = QGridLayout()
         limits.setContentsMargins(0, 0, 0, 0)
         limits.setHorizontalSpacing(4)
@@ -113,16 +109,16 @@ class PlotControls(QTabWidget):
             limits.addWidget(reset, row, 3)
         form.addRow(limits)
 
-        form = self._group(right, 'Tally multiplier')
+        form = self._group(data, 'Tally multiplier')
         self.choice(form, 'multiplier_preset', '', [])
         self.fields['multiplier_preset'].setAccessibleName('Multiplier preset')
         self.entry(form, 'tally_multiplier', 'Value')
 
-        form = self._group(right, 'Line options')
+        form = self._group(style, 'Line options')
         self.check(form, 'line_style_by_file', 'Line style by file')
         self.entry(form, 'line_width', 'Line width')
 
-        form = self._group(right, 'Axis and plot titles')
+        form = self._group(titles, 'Axis and plot titles')
         for key, label in zip(self.TITLES, ('X', 'Y', 'Ratio Y', 'XS Y')):
             self.choice(form, key + '_preset', label, [])
             self.entry(form, key, '')
@@ -130,24 +126,29 @@ class PlotControls(QTabWidget):
         self.check(form, 'fig_title_switch', 'Show plot title')
         self.entry(form, 'fig_title', 'Title')
         self.entry(form, 'fig_title_size', 'Font size')
-        right.addStretch()
 
-        average = QWidget(self)
-        panel = QVBoxLayout(average)
-        form = self._group(panel, 'Moving average')
+        form = self._group(average, 'Moving average')
         self.choice(form, 'moving_average_mode', 'Display',
                     [('Original only', 'original'), ('Original + average', 'both'),
                      ('Average only', 'average')])
         self.entry(form, 'moving_average_window', 'Window (bins)')
         self.fields['moving_average_window'].setToolTip('Enter an odd number of bins.')
-        panel.addStretch()
-        self.addTab(average, 'Average')
+        for column in (main, limits_panel, data, average, titles, style, xs, export):
+            column.addStretch()
 
         auto = QCheckBox('Auto replot', self)
         auto.setChecked(True)
         auto.toggled.connect(self._changed)
         self.fields['Auto replot'] = auto
         self._syncing = False
+
+    def _tab(self, title: str, count: int) -> tuple[QVBoxLayout, ...]:
+        panel = QWidget(self)
+        columns = QHBoxLayout(panel)
+        columns.setContentsMargins(4, 4, 4, 4)
+        columns.setSpacing(6)
+        self.addTab(panel, title)
+        return tuple(self._column(columns) for _ in range(count))
 
     @staticmethod
     def _column(columns: QHBoxLayout) -> QVBoxLayout:

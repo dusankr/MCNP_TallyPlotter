@@ -62,12 +62,12 @@ The main window opens on **2D tallies**. Its directory scan recognizes text
 outputs regardless of filename extension and skips common binary formats. The
 Qt dialogs remember successful destinations across restarts. Spectrum and mesh
 figures share a figure folder, and CSV and XLSX share a data-export folder.
-Browsing history is independent of **Use saved config**. The **Activity** panel
+The **Activity** panel
 at the bottom of the main window shows recent progress, skipped files and
 tallies, warnings, and save locations. **Copy** copies the selected text or the
 full activity log. The panel keeps the latest 1,000 lines during the session.
 
-On **FMESH**, choose **Add XDMF files** and check the mesh tallies to use.
+On **FMESH**, choose **Add mesh files** and check the mesh tallies to use.
 The catalog shows spatial, energy, and time bin counts and whether XDMF
 references an energy-total array. That array contains one value per mesh cell.
 A separate reported error appears when the file supplies a tally-wide error.
@@ -101,27 +101,35 @@ when the source has no stored total. **Export batch figures** saves each
 selected dataset independently using the viewer controls. Bulk energy plots
 omit bin 0 when other bins are available. **Merge selected** adds compatible
 mesh tallies, propagates independent uncertainties, and creates a new HDF5/XDMF
-pair. Select the new catalog entry to inspect it.
+pair. **Pool histories** combines independent runs of the same compatible tally.
+It weights each per-history mean by its completed NPS, recomputes the relative
+errors, and saves the sum of the history counts in a standalone HDF5 file.
+Enter completed NPS when the input does not report it. The result appears in the
+catalog immediately and can be reopened with **Add mesh files**.
 
 In a spectrum window, **Read XS** accepts the existing IAEA text export,
 neutron ENDF-6 evaluations and continuous-energy neutron ACE files. Choose
 one or more available material/table and reaction entries using Ctrl or Shift.
 ENDF-6 overlays show the supplied MF=3 tabulations. They do not reconstruct
-resonances. The overlay uses MeV and barns. **Save settings** remembers the
-file, format and selected curves for **Use saved config**. A missing source
+resonances. The overlay uses MeV and barns. **Save as…** remembers the
+file, format and selected curves in the named plot configuration. A missing source
 or reaction is reported in the plot window and the spectrum remains usable.
 
-The Qt plot window places the chart and its toolbar on the left. On the right,
-**Plot settings** groups related controls into two columns. Find scales, data
-display, legend, grid, and figure export on the left of the settings panel.
-Cross sections, configuration, axis ranges, multipliers, and titles are on the
-right. Use **Average** for the curve display mode and smoothing window.
+The Qt plot window places the chart and toolbar on the left. On the right,
+**Plot settings** holds axis scales, ranges, and data inputs. **Data
+modifications** holds multipliers, curve scaling, and the moving average.
+**Appearance** holds titles, fonts, legends, line styles, and the grid.
+Open **XS** for cross sections and **Export** to save figures. Use
+**Legend editor** under **Appearance** to edit saved tally labels in
+`legend.toml`.
 
-Toolbar navigation updates the range fields. Each plot window keeps its own
-settings. Turn off **Auto replot** in the footer to apply edits with **Replot**.
-**Save settings** writes the shared `config.toml`. Check **Use saved config** in
-the main window to apply that file when opening a plot, or use **Reload
-settings** in the plot window. **Save figure** exports the displayed plot.
+Toolbar navigation updates the range fields. The **Plot and configuration**
+group stays visible below the tabs. Turn off **Auto replot** to apply edits
+with **Replot**. Use **Save as…** to name the current controls and save them in
+`config.toml`. Choose the name from **Configuration** in any plot window.
+Plots open with **Defaults**, and settings from the older format appear as
+**Legacy settings**. **Reload settings** reloads the selected configuration
+and its title and multiplier presets.
 
 ## Short description of MCNP Plotter
 
@@ -186,7 +194,7 @@ settings** in the plot window. **Save figure** exports the displayed plot.
   <figcaption>Example of .xlsx file export</figcaption>
 </figure>
 
-## More detailed description - Plot window
+## More detailed description - Tkinter plot window
 - the main parts of the plot window:
   1. figure section - shows data selected in the main window and edited by section 2. and 3.
   2. plotter settings - this section allows some basic changes. A more detailed description is below.
