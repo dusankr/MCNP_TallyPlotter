@@ -322,7 +322,8 @@ def read_tally(f_path, fname):
                 line = content[i].split()
 
                 if len(line) != 0:  # skip empty lines (try to find a better solution?)
-                    if '1tally' == line[0] and line[1].isdigit():
+                    # print table 30 only describes the tally, its header also starts with "1tally"
+                    if '1tally' == line[0] and line[1].isdigit() and 'print' not in line:
                         tally_num = line[1]
                         tally_nps = parse_tally_nps(content[i])
                         line = content[i + 1].split()
@@ -353,10 +354,13 @@ def read_tally(f_path, fname):
                         # different beginning for different tally types
                         walking = 0
                         maxwalking = 50
+                        data_start = None
                         # josef20220202-start
                         while walking < maxwalking:
                             line = content[i + walking].split()
-                            if len(line) != 0 and "energy" == line[0]:
+                            if walking > 0 and len(line) != 0 and "1tally" == line[0]:  # next tally starts here
+                                break
+                            if len(line) != 0 and "energy" == line[0] and "cutoff" not in line:  # point detectors also print "energy cutoff"
                                 surface_or_cell = content[
                                     i + walking - 1].split()  # new variable which takes first item of found tally
                                 data_start = i + walking + 1
@@ -365,6 +369,12 @@ def read_tally(f_path, fname):
                                 walking = maxwalking
                             else:
                                 walking = walking + 1
+
+                        # Skip tally without energy bins (e.g. only one value)
+                        if data_start is None:
+                            print(f"Skipping tally {tally_num} (no energy bins found)")
+                            i += 1
+                            continue
 
                         # find correct cut off for every tally
                         for particle in cutoff_dict.keys():

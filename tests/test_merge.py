@@ -299,6 +299,34 @@ class MergeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'NPS'):
             merge_mod.merge_tallies([('a', loaded), ('b', tally())])
 
+    def test_reader_skips_tally_description_in_print_table_30(self):
+        path = self.directory / 'described.o'
+        path.write_text('1tally 4 print table 30\n tally type 4\n particle(s): neutrons\n'
+                        ' cells 1\n\n energy bins\n 0.0 to 0.1 mev\n 0.1 to 1.0 mev\n\n'
+                        '1tally 4 nps = 1000000\n tally type 4\n particle(s): neutrons\n'
+                        ' cell 1\n energy\n 0.1 2 0.1\n 1.0 3 0.2\n total 5 0.12\n',
+                        encoding='utf-8')
+        read_mod.read_tally(self.directory, path)
+        self.assertEqual(list(config_mod.tallies), ['described_4'])
+        self.assertEqual(config_mod.tallies['described_4'].flux, [0, 2, 3])
+
+    def test_reader_skips_tally_without_energy_bins(self):
+        after_value = {'next tally close': '', 'next tally far': '\n' * 60,
+                       'point detector': ' energy cutoff 12\n other: outside tally bin bounds. 34\n'}
+        for case, text in after_value.items():
+            with self.subTest(case=case), patch.object(config_mod, 'tallies', {}):
+                path = self.directory / 'single.o'
+                path.write_text('1tally 4 nps = 1000000\n tally type 4\n particle(s): neutrons\n'
+                                ' cell 1\n energy\n 0.1 2 0.1\n 1.0 3 0.2\n total 5 0.12\n\n'
+                                '1tally 14 nps = 1000000\n tally type 4\n particle(s): neutrons\n'
+                                ' cell 1\n 5 0.1\n' + text +
+                                '1tally 24 nps = 1000000\n tally type 4\n particle(s): neutrons\n'
+                                ' cell 1\n energy\n 0.1 7 0.1\n 1.0 8 0.2\n total 15 0.12\n',
+                                encoding='utf-8')
+                read_mod.read_tally(self.directory, path)
+                self.assertEqual({key: t.flux for key, t in config_mod.tallies.items()},
+                                 {'single_4': [0, 2, 3], 'single_24': [0, 7, 8]})
+
     def test_reader_keeps_nps_and_totals_for_each_cell(self):
         path = self.directory / 'source.o'
         path.write_text('1tally 14 nps = 1000000\n'
